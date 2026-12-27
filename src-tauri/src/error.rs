@@ -50,4 +50,16 @@ impl From<audio_switcher::SwitcherError> for CommandError {
     }
 }
 
+impl From<youtube_player::PlayerError> for CommandError {
+    fn from(value: youtube_player::PlayerError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+impl From<youtube_service::RouterError> for CommandError {
+    fn from(value: youtube_service::RouterError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
 pub type CommandResult<T> = Result<T, CommandError>;

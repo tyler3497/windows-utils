@@ -1,7 +1,14 @@
 //! Module 2: YouTube Player with independent audio routing.
 //!
-//! Phase 1 registers the module and its settings schema. Embedded playback and
-//! per-process device routing are scheduled for Phase 3.
+//! Playback is hosted with YouTube's official IFrame API. Audio is sent to a
+//! user-selected Windows endpoint through [`ProcessAudioRouter`] and never
+//! changes the system-wide default device.
+
+mod engine;
+mod settings;
+
+pub use engine::{PlayerError, PlayerResult, YoutubePlayerController, YoutubePlayerSnapshot};
+pub use settings::YoutubePlayerSettings;
 
 use std::sync::Arc;
 
@@ -9,7 +16,6 @@ use module_api::{
     Capability, ModuleContext, ModuleResult, ModuleSettingsSchema, SettingField, SettingKind,
     UtilityModule,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::info;
 use youtube_service::ProcessAudioRouter;
@@ -21,23 +27,6 @@ const CAPABILITIES: &[Capability] = &[
     Capability::ProcessAudioRouting,
     Capability::EmbeddedPlayback,
 ];
-
-/// Persisted settings for the YouTube player.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct YoutubePlayerSettings {
-    pub remembered_output_device: Option<String>,
-    pub volume: u8,
-}
-
-impl Default for YoutubePlayerSettings {
-    fn default() -> Self {
-        Self {
-            remembered_output_device: None,
-            volume: 80,
-        }
-    }
-}
 
 pub struct YoutubePlayerModule {
     router: Arc<dyn ProcessAudioRouter>,
@@ -121,12 +110,10 @@ impl UtilityModule for YoutubePlayerModule {
             }
         }
 
-        // Confirm the router trait is wired. Phase 1 does not start playback or
-        // apply a real process route.
-        let _ = self.router.routed_device(0);
+        let _ = self.router.routed_device(std::process::id());
         info!(
             module_id = MODULE_ID,
-            "youtube player initialized (playback and routing scheduled for Phase 3)"
+            "youtube player initialized with independent process audio routing"
         );
         self.initialized = true;
         Ok(())
@@ -142,10 +129,33 @@ impl UtilityModule for YoutubePlayerModule {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::YoutubePlayerController;
+    use audio_service::{AudioService, DeviceId, MockAudioService};
     use module_api::ModuleContext;
     use std::sync::Arc;
     use windows_utils_core::{Database, EventBus};
     use youtube_service::MockProcessAudioRouter;
+
+    fn controller() -> (
+        YoutubePlayerController,
+        Arc<MockAudioService>,
+        Arc<MockProcessAudioRouter>,
+        Arc<Database>,
+    ) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let ctx = ModuleContext::new(EventBus::new(), db.clone());
+        let router = Arc::new(MockProcessAudioRouter::new());
+        let mut module = YoutubePlayerModule::new(router.clone());
+        module.init(&ctx).unwrap();
+        let audio = Arc::new(MockAudioService::with_sample_devices());
+        let controller = YoutubePlayerController::new(
+            audio.clone(),
+            router.clone(),
+            db.clone(),
+            EventBus::new(),
+        );
+        (controller, audio, router, db)
+    }
 
     #[test]
     fn init_writes_default_settings() {
@@ -159,5 +169,107 @@ mod tests {
         assert_eq!(stored["volume"], json!(80));
         assert!(stored["rememberedOutputDevice"].is_null());
         module.shutdown().unwrap();
+    }
+
+    #[test]
+    fn restores_remembered_output_when_connected() {
+        let (controller, _audio, router, db) = controller();
+        db.set_module_setting(MODULE_ID, "rememberedOutputDevice", &json!("mock-headset"))
+            .unwrap();
+        db.set_module_setting(MODULE_ID, "volume", &json!(55))
+            .unwrap();
+
+        let snapshot = controller.restore_on_startup().unwrap();
+        assert_eq!(snapshot.bound_device.unwrap().id.as_str(), "mock-headset");
+        assert_eq!(snapshot.volume, 55);
+        assert!(snapshot.fallback_notice.is_none());
+        assert!(router
+            .snapshot()
+            .values()
+            .any(|device| device == "mock-headset"));
+    }
+
+    #[test]
+    fn falls_back_when_remembered_output_is_disconnected() {
+        let (controller, audio, _router, db) = controller();
+        db.set_module_setting(MODULE_ID, "rememberedOutputDevice", &json!("mock-headset"))
+            .unwrap();
+        audio
+            .set_device_available(&DeviceId::new("mock-headset"), false)
+            .unwrap();
+
+        let snapshot = controller.restore_on_startup().unwrap();
+        assert_eq!(snapshot.bound_device.unwrap().id.as_str(), "mock-speakers");
+        assert!(snapshot.fallback_notice.unwrap().contains("disconnected"));
+        assert_eq!(
+            snapshot.remembered_device_id.as_deref(),
+            Some("mock-headset")
+        );
+        assert!(!snapshot.remembered_device_available);
+    }
+
+    #[test]
+    fn disconnect_falls_back_to_windows_default() {
+        let (controller, audio, _router, _) = controller();
+        controller.select_output_device("mock-headset").unwrap();
+        audio
+            .set_device_available(&DeviceId::new("mock-headset"), false)
+            .unwrap();
+
+        let snapshot = controller.handle_device_change().unwrap();
+        assert_eq!(snapshot.bound_device.unwrap().id.as_str(), "mock-speakers");
+        assert!(snapshot.fallback_notice.unwrap().contains("fell back"));
+        assert_eq!(
+            controller
+                .load_settings()
+                .unwrap()
+                .remembered_output_device
+                .as_deref(),
+            Some("mock-headset")
+        );
+    }
+
+    #[test]
+    fn reconnect_restores_remembered_output() {
+        let (controller, audio, _router, _) = controller();
+        controller.select_output_device("mock-headset").unwrap();
+        audio
+            .set_device_available(&DeviceId::new("mock-headset"), false)
+            .unwrap();
+        controller.handle_device_change().unwrap();
+
+        audio
+            .set_device_available(&DeviceId::new("mock-headset"), true)
+            .unwrap();
+        let snapshot = controller.handle_device_change().unwrap();
+        assert_eq!(snapshot.bound_device.unwrap().id.as_str(), "mock-headset");
+        assert!(snapshot.fallback_notice.is_none());
+    }
+
+    #[test]
+    fn selecting_output_does_not_change_windows_default() {
+        let (controller, audio, _router, _) = controller();
+        let default_before = audio.default_playback_device().unwrap().id;
+        controller.select_output_device("mock-hdmi").unwrap();
+        assert_eq!(audio.default_playback_device().unwrap().id, default_before);
+        assert_eq!(
+            controller
+                .snapshot()
+                .unwrap()
+                .bound_device
+                .unwrap()
+                .id
+                .as_str(),
+            "mock-hdmi"
+        );
+    }
+
+    #[test]
+    fn shutdown_clears_router_state() {
+        let (controller, _audio, router, _) = controller();
+        controller.select_output_device("mock-headset").unwrap();
+        assert!(!router.snapshot().is_empty());
+        controller.shutdown().unwrap();
+        assert!(router.snapshot().is_empty());
     }
 }

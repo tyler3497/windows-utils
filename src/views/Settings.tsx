@@ -5,9 +5,11 @@ import { Toggle } from "../components/Toggle";
 import {
   getAudioSwitcherState,
   getModuleSettings,
+  getYoutubePlayerState,
   listAudioDevices,
   setModuleSettings,
   subscribeAudioSwitcher,
+  subscribeYoutubePlayer,
 } from "../lib/ipc";
 import type {
   AppSettings,
@@ -134,6 +136,8 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
       {modules.map((module) =>
         module.id === "audio-switcher" ? (
           <AudioSwitcherSettingsSection key={module.id} />
+        ) : module.id === "youtube-player" ? (
+          <YoutubePlayerSettingsSection key={module.id} />
         ) : (
           <ModuleSettingsSection
             key={module.id}
@@ -261,6 +265,104 @@ function AudioSwitcherSettingsSection() {
           value={String(values.globalShortcut ?? "Ctrl+Alt+A")}
           disabled={!Boolean(values.shortcutEnabled ?? true)}
           onChange={(globalShortcut) => void save({ ...values, globalShortcut })}
+        />
+      </div>
+      {status ? <p className="muted">{status}</p> : null}
+    </section>
+  );
+}
+
+function YoutubePlayerSettingsSection() {
+  const [devices, setDevices] = useState<AudioDevice[]>([]);
+  const [values, setValues] = useState<Record<string, unknown>>({
+    rememberedOutputDevice: null,
+    volume: 80,
+  });
+  const [status, setStatus] = useState<string | null>(null);
+  const [boundName, setBoundName] = useState<string | null>(null);
+  const [defaultName, setDefaultName] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function load() {
+      const [stored, nextDevices, player] = await Promise.all([
+        getModuleSettings("youtube-player"),
+        listAudioDevices(),
+        getYoutubePlayerState(),
+      ]);
+      setValues({
+        rememberedOutputDevice: null,
+        volume: 80,
+        ...stored,
+      });
+      setDevices(nextDevices);
+      setBoundName(player.boundDevice?.name ?? null);
+      setDefaultName(player.defaultDevice?.name ?? null);
+    }
+    void load();
+    let unlistenPlayer: (() => void) | undefined;
+    let unlistenAudio: (() => void) | undefined;
+    void subscribeYoutubePlayer((player) => {
+      setBoundName(player.boundDevice?.name ?? null);
+      setDefaultName(player.defaultDevice?.name ?? null);
+      setDevices(player.devices);
+      setValues({
+        rememberedOutputDevice: player.settings.rememberedOutputDevice,
+        volume: player.settings.volume,
+      });
+    }).then((fn) => {
+      unlistenPlayer = fn;
+    });
+    void subscribeAudioSwitcher(() => {
+      void listAudioDevices().then(setDevices);
+    }).then((fn) => {
+      unlistenAudio = fn;
+    });
+    return () => {
+      unlistenPlayer?.();
+      unlistenAudio?.();
+    };
+  }, []);
+
+  async function save(next: Record<string, unknown>) {
+    setValues(next);
+    try {
+      const saved = await setModuleSettings("youtube-player", next);
+      setValues(saved);
+      setStatus("Saved.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <section className="card stack">
+      <h2>YouTube Player</h2>
+      <p className="muted">
+        Player output: {boundName ?? "Windows default"} · Windows default: {defaultName ?? "unknown"}
+      </p>
+      <div className="field">
+        <label htmlFor="youtube-remembered-device">Remembered output device</label>
+        <span className="muted">
+          Restored the next time the player starts, if the device is still connected.
+        </span>
+        <DevicePicker
+          id="youtube-remembered-device"
+          value={(values.rememberedOutputDevice as string | null) ?? null}
+          devices={devices}
+          onChange={(rememberedOutputDevice) => void save({ ...values, rememberedOutputDevice })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="youtube-volume">Volume</label>
+        <span className="muted">Player volume from 0 to 100.</span>
+        <input
+          id="youtube-volume"
+          type="number"
+          min={0}
+          max={100}
+          value={Number(values.volume ?? 80)}
+          onChange={(event) => setValues({ ...values, volume: Number(event.target.value) })}
+          onBlur={() => void save(values)}
         />
       </div>
       {status ? <p className="muted">{status}</p> : null}

@@ -20,7 +20,8 @@
         "minHeight": 620,
         "resizable": true,
         "fullscreen": false,
-        "center": true
+        "center": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,TrackingPrevention --autoplay-policy=no-user-gesture-required"
       }
     ],
     "security": {

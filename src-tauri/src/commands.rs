@@ -6,6 +6,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use windows_utils_core::{
     AppSettings, Diagnostics, HealthStatus, HubEvent, ModuleInfo, ThemePreference,
 };
+use youtube_player::{YoutubePlayerSettings, YoutubePlayerSnapshot};
 use youtube_service::{parse_youtube_url, YoutubeUrl};
 
 use crate::error::{CommandError, CommandResult};
@@ -116,6 +117,19 @@ pub fn set_module_settings(
         }
     }
 
+    if module_id == youtube_player::MODULE_ID {
+        let parsed = YoutubePlayerSettings::from_json(&settings);
+        match state.youtube_player.apply_settings(&parsed) {
+            Ok(snapshot) => {
+                let _ = app.emit("youtube-player://changed", snapshot);
+            }
+            Err(err) => {
+                warn_youtube_settings(&err.to_string());
+                return Err(err.into());
+            }
+        }
+    }
+
     Ok(state.db.get_module_settings(&module_id)?)
 }
 
@@ -190,6 +204,57 @@ pub fn select_audio_device(
     let _ = app.emit("audio-switcher://changed", snapshot.clone());
     tray::refresh_tray(&app);
     get_audio_switcher_state(state)
+}
+
+#[tauri::command]
+pub fn get_youtube_player_state(state: State<AppState>) -> CommandResult<YoutubePlayerSnapshot> {
+    Ok(state.youtube_player.snapshot()?)
+}
+
+#[tauri::command]
+pub fn select_youtube_output_device(
+    app: AppHandle,
+    state: State<AppState>,
+    device_id: String,
+) -> CommandResult<YoutubePlayerSnapshot> {
+    let snapshot = state.youtube_player.select_output_device(&device_id)?;
+    let _ = app.emit("youtube-player://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn set_youtube_volume(
+    app: AppHandle,
+    state: State<AppState>,
+    volume: u8,
+) -> CommandResult<YoutubePlayerSnapshot> {
+    let snapshot = state.youtube_player.set_volume(volume)?;
+    let _ = app.emit("youtube-player://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn refresh_youtube_audio_routing(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<YoutubePlayerSnapshot> {
+    let snapshot = state.youtube_player.refresh_process_bindings()?;
+    let _ = app.emit("youtube-player://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn clear_youtube_fallback_notice(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<YoutubePlayerSnapshot> {
+    let snapshot = state.youtube_player.clear_fallback_notice()?;
+    let _ = app.emit("youtube-player://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+fn warn_youtube_settings(message: &str) {
+    tracing::warn!(error = message, "failed to apply YouTube player settings");
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

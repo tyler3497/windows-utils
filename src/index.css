@@ -373,6 +373,54 @@ html.dark .toggle.on {
   gap: 6px;
 }
 
+.youtube-stage:fullscreen {
+  background: #000;
+  color: white;
+  padding: 16px;
+}
+
+.youtube-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.youtube-frame iframe,
+.youtube-frame > div {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.youtube-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.youtube-slider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 180px;
+}
+
+.youtube-slider input[type="range"] {
+  flex: 1;
+}
+
+.youtube-device-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 @media (max-width: 800px) {
   .switch-hero {
     flex-direction: column;

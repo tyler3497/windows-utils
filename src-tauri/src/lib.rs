@@ -13,8 +13,8 @@ use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::Builder as GlobalShortcutBuilder;
 use tracing::{error, info, warn};
 use windows_utils_core::{init_logging, Database, EventBus, HubEvent, SETTINGS_DB_FILE};
-use youtube_player::YoutubePlayerModule;
-use youtube_service::MockProcessAudioRouter;
+use youtube_player::{YoutubePlayerController, YoutubePlayerModule};
+use youtube_service::create_process_audio_router;
 
 use crate::state::AppState;
 
@@ -52,11 +52,20 @@ pub fn run() {
                     )
                 }
             };
-            let router = Arc::new(MockProcessAudioRouter::new());
+            let (router, youtube_router_backend) = match create_process_audio_router() {
+                Ok(created) => created,
+                Err(err) => {
+                    error!(error = %err, "YouTube process audio router failed to start");
+                    return Err(std::io::Error::other(format!(
+                        "failed to create YouTube audio router: {err}"
+                    ))
+                    .into());
+                }
+            };
 
             let mut manager = ModuleManager::new();
             manager.register(Box::new(AudioSwitcherModule::new(audio.clone())))?;
-            manager.register(Box::new(YoutubePlayerModule::new(router)))?;
+            manager.register(Box::new(YoutubePlayerModule::new(router.clone())))?;
             manager.init_all(&module_ctx);
 
             let audio_switcher = Arc::new(AudioSwitcherController::new(
@@ -64,6 +73,15 @@ pub fn run() {
                 db.clone(),
                 event_bus.clone(),
             ));
+            let youtube_player = Arc::new(YoutubePlayerController::new(
+                audio.clone(),
+                router.clone(),
+                db.clone(),
+                event_bus.clone(),
+            ));
+            if let Err(err) = youtube_player.restore_on_startup() {
+                warn!(error = %err, "failed to restore YouTube player output on startup");
+            }
 
             let settings = db.load_app_settings().unwrap_or_default();
             app.manage(AppState::new(
@@ -73,9 +91,10 @@ pub fn run() {
                 manager,
                 module_ctx,
                 audio_backend,
-                "mock",
+                youtube_router_backend,
                 audio.clone(),
                 audio_switcher.clone(),
+                youtube_player.clone(),
             ));
 
             tray::setup_tray(app.handle())?;
@@ -84,7 +103,14 @@ pub fn run() {
             }
             commands::apply_window_preferences(app.handle(), &settings);
 
-            spawn_audio_event_forwarder(app.handle().clone(), audio, audio_switcher, event_bus);
+            spawn_audio_event_forwarder(
+                app.handle().clone(),
+                audio,
+                audio_switcher,
+                youtube_player.clone(),
+                event_bus,
+            );
+            spawn_youtube_binding_refresh(youtube_player);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -124,12 +150,20 @@ pub fn run() {
             commands::get_audio_switcher_state,
             commands::toggle_audio_output,
             commands::select_audio_device,
+            commands::get_youtube_player_state,
+            commands::select_youtube_output_device,
+            commands::set_youtube_volume,
+            commands::refresh_youtube_audio_routing,
+            commands::clear_youtube_fallback_notice,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Windows Utils")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
+                    if let Err(err) = state.youtube_player.shutdown() {
+                        warn!(error = %err, "failed to clear YouTube audio routing on exit");
+                    }
                     state.modules.lock().shutdown_all(&state.module_ctx);
                 }
             }
@@ -140,6 +174,7 @@ fn spawn_audio_event_forwarder(
     app: tauri::AppHandle,
     audio: Arc<dyn audio_service::AudioService>,
     audio_switcher: Arc<AudioSwitcherController>,
+    youtube_player: Arc<YoutubePlayerController>,
     event_bus: EventBus,
 ) {
     tauri::async_runtime::spawn(async move {
@@ -165,12 +200,32 @@ fn spawn_audio_event_forwarder(
                             warn!(error = %err, "failed to refresh audio switcher after device change");
                         }
                     }
+                    match youtube_player.handle_device_change() {
+                        Ok(snapshot) => {
+                            let _ = app.emit("youtube-player://changed", snapshot);
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "failed to refresh YouTube player after device change");
+                        }
+                    }
                     tray::refresh_tray(&app);
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     warn!(skipped, "audio event subscriber lagged");
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
+fn spawn_youtube_binding_refresh(youtube_player: Arc<YoutubePlayerController>) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            if let Err(err) = youtube_player.refresh_process_bindings() {
+                warn!(error = %err, "failed to refresh YouTube process audio bindings");
             }
         }
     });

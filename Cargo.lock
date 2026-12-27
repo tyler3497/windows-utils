@@ -4528,9 +4528,13 @@ dependencies = [
 name = "youtube-player"
 version = "0.1.0"
 dependencies = [
+ "audio-service",
  "module-api",
+ "parking_lot",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
  "tracing",
  "windows-utils-core",
  "youtube-service",
@@ -4543,7 +4547,10 @@ dependencies = [
  "parking_lot",
  "serde",
  "thiserror 2.0.24",
+ "tracing",
  "url",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
