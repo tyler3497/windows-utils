@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { NavRail } from "./components/NavRail";
+import { UpdateBanner } from "./components/UpdateBanner";
 import {
+  checkForUpdates,
   getDiagnostics,
   getHealth,
   getModuleCatalog,
   getSettings,
+  getUpdateStatus,
+  installUpdate,
+  subscribeUpdateProgress,
+  subscribeUpdateStatus,
   updateSettings,
 } from "./lib/ipc";
 import { applyTheme, subscribeSystemTheme } from "./lib/theme";
@@ -16,6 +22,8 @@ import type {
   Diagnostics,
   HealthStatus,
   ModuleCatalog,
+  UpdateCheckResult,
+  UpdateProgress,
 } from "./types";
 import { DEFAULT_SETTINGS } from "./types";
 import { About } from "./views/About";
@@ -29,6 +37,11 @@ export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateCheckResult | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -49,6 +62,37 @@ export default function App() {
     }
   }, []);
 
+  const runUpdateCheck = useCallback(async (autoInstall: boolean) => {
+    setCheckingUpdates(true);
+    setBannerDismissed(false);
+    try {
+      const status = await checkForUpdates();
+      setUpdateStatus(status);
+      if (autoInstall && status.status === "updateAvailable") {
+        setInstallingUpdate(true);
+        try {
+          await installUpdate();
+        } catch (err) {
+          setUpdateStatus({
+            status: "error",
+            message: err instanceof Error ? err.message : String(err),
+            offline: false,
+          });
+        } finally {
+          setInstallingUpdate(false);
+        }
+      }
+    } catch (err) {
+      setUpdateStatus({
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+        offline: false,
+      });
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -61,6 +105,42 @@ export default function App() {
     return subscribeSystemTheme(() => applyTheme("system"));
   }, [settings.theme]);
 
+  useEffect(() => {
+    let unlistenStatus: (() => void) | undefined;
+    let unlistenProgress: (() => void) | undefined;
+    void subscribeUpdateStatus((status) => {
+      setUpdateStatus(status);
+      if (status.status === "updateAvailable") {
+        setBannerDismissed(false);
+      }
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+    void subscribeUpdateProgress((progress) => {
+      setUpdateProgress(progress);
+      if (progress.phase === "error") {
+        setInstallingUpdate(false);
+      }
+      if (progress.phase === "started" || progress.phase === "downloading") {
+        setInstallingUpdate(true);
+      }
+    }).then((fn) => {
+      unlistenProgress = fn;
+    });
+    return () => {
+      unlistenStatus?.();
+      unlistenProgress?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    void getUpdateStatus().then((status) => {
+      if (status) {
+        setUpdateStatus(status);
+      }
+    });
+  }, []);
+
   const moduleId = route.startsWith("module:") ? route.slice("module:".length) : null;
   const ModuleView = moduleId ? getModuleView(moduleId) : undefined;
   const activeModule = useMemo(
@@ -72,6 +152,20 @@ export default function App() {
     const saved = await updateSettings(next);
     setSettings(saved);
     applyTheme(saved.theme);
+  }
+
+  async function handleInstall() {
+    setInstallingUpdate(true);
+    try {
+      await installUpdate();
+    } catch (err) {
+      setUpdateStatus({
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+        offline: false,
+      });
+      setInstallingUpdate(false);
+    }
   }
 
   return (
@@ -88,10 +182,23 @@ export default function App() {
           </div>
         ) : null}
 
+        {!bannerDismissed ? (
+          <UpdateBanner
+            status={updateStatus}
+            progress={updateProgress}
+            installing={installingUpdate}
+            onInstall={() => void handleInstall()}
+            onDismiss={() => setBannerDismissed(true)}
+          />
+        ) : null}
+
         {route === "dashboard" ? (
           <Dashboard
             modules={catalog.modules}
             health={health}
+            updateStatus={updateStatus}
+            checkingUpdates={checkingUpdates}
+            onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
             onOpenModule={(id) => setRoute(`module:${id}`)}
           />
         ) : null}
@@ -105,7 +212,14 @@ export default function App() {
           />
         ) : null}
 
-        {route === "about" ? <About diagnostics={diagnostics} /> : null}
+        {route === "about" ? (
+          <About
+            diagnostics={diagnostics}
+            updateStatus={updateStatus}
+            checkingUpdates={checkingUpdates}
+            onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
+          />
+        ) : null}
 
         {moduleId ? (
           <ErrorBoundary title={`${activeModule?.name ?? "Module"} failed to render`}>

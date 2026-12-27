@@ -1,18 +1,29 @@
 import { useCallback, useEffect, useState } from "react";
+import { updateStatusLabel, updateStatusMessage } from "../components/UpdateBanner";
 import {
   getAudioSwitcherState,
   subscribeAudioSwitcher,
   toggleAudioOutput,
 } from "../lib/ipc";
-import type { AudioSwitcherState, HealthStatus, ModuleInfo } from "../types";
+import type { AudioSwitcherState, HealthStatus, ModuleInfo, UpdateCheckResult } from "../types";
 
 interface DashboardProps {
   modules: ModuleInfo[];
   health: HealthStatus | null;
+  updateStatus: UpdateCheckResult | null;
+  checkingUpdates: boolean;
+  onCheckUpdates: () => void;
   onOpenModule: (id: string) => void;
 }
 
-export function Dashboard({ modules, health, onOpenModule }: DashboardProps) {
+export function Dashboard({
+  modules,
+  health,
+  updateStatus,
+  checkingUpdates,
+  onCheckUpdates,
+  onOpenModule,
+}: DashboardProps) {
   const [audio, setAudio] = useState<AudioSwitcherState | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
 
@@ -53,6 +64,15 @@ export function Dashboard({ modules, health, onOpenModule }: DashboardProps) {
     }
   }
 
+  const pillClass =
+    updateStatus?.status === "upToDate"
+      ? "ok"
+      : updateStatus?.status === "updateAvailable"
+        ? "ok"
+        : updateStatus?.status === "error"
+          ? "warn"
+          : "";
+
   return (
     <div className="stack">
       <div className="page-header">
@@ -75,14 +95,17 @@ export function Dashboard({ modules, health, onOpenModule }: DashboardProps) {
           </p>
         </section>
 
-        <section className="card">
+        <section className="card stack">
           <div className="row">
             <h2>Updates</h2>
-            <span className="pill">Phase 4</span>
+            <span className={`pill ${pillClass}`}>{updateStatusLabel(updateStatus)}</span>
           </div>
-          <p className="muted">
-            GitHub Releases checking is not wired yet. Preferences are already stored in Settings.
-          </p>
+          <p className="muted">{updateStatusMessage(updateStatus)}</p>
+          <div>
+            <button className="btn" type="button" onClick={onCheckUpdates} disabled={checkingUpdates}>
+              {checkingUpdates ? "Checking…" : "Check for updates"}
+            </button>
+          </div>
         </section>
       </div>
 

@@ -16,7 +16,7 @@ edition = "2021"
 license = "MIT"
 authors = ["Windows Utils Contributors"]
 repository = "https://github.com/tyler3497/windows-utils"
-rust-version = "1.77"
+rust-version = "1.94"
 
 [workspace.dependencies]
 windows-utils-core = { path = "crates/core" }

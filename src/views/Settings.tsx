@@ -79,7 +79,7 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         <h2>Startup and tray</h2>
         <SettingToggle
           label="Launch at Windows startup"
-          description="Stored now. The Windows startup registration is applied in a later phase."
+          description="Register Windows Utils to start when you sign in. The change applies immediately."
           checked={draft.launchAtStartup}
           onChange={(launchAtStartup) => void persist({ ...draft, launchAtStartup })}
         />
@@ -101,7 +101,7 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         <h2>Updates</h2>
         <SettingToggle
           label="Check for updates on startup"
-          description="The GitHub Releases updater is scheduled for Phase 4."
+          description="Ask GitHub Releases for a newer signed build when the hub starts."
           checked={draft.updates.checkOnStartup}
           onChange={(checkOnStartup) =>
             void persist({ ...draft, updates: { ...draft.updates, checkOnStartup } })
@@ -109,7 +109,7 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         />
         <SettingToggle
           label="Download updates automatically"
-          description="Kept off by default until signed releases are published."
+          description="When an update is found, download, verify, and install it without waiting for Install & Restart. Leave this off to be notified first."
           checked={draft.updates.autoDownload}
           onChange={(autoDownload) =>
             void persist({ ...draft, updates: { ...draft.updates, autoDownload } })
@@ -130,6 +130,9 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
             <option value="stable">Stable</option>
             <option value="preview">Preview</option>
           </select>
+          <span className="muted">
+            Stable follows the latest published GitHub Release. Preview also considers prereleases.
+          </span>
         </div>
       </section>
 

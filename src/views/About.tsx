@@ -1,10 +1,19 @@
-import type { Diagnostics } from "../types";
+import { updateStatusLabel, updateStatusMessage } from "../components/UpdateBanner";
+import type { Diagnostics, UpdateCheckResult } from "../types";
 
 interface AboutProps {
   diagnostics: Diagnostics | null;
+  updateStatus: UpdateCheckResult | null;
+  checkingUpdates: boolean;
+  onCheckUpdates: () => void;
 }
 
-export function About({ diagnostics }: AboutProps) {
+export function About({
+  diagnostics,
+  updateStatus,
+  checkingUpdates,
+  onCheckUpdates,
+}: AboutProps) {
   return (
     <div className="stack">
       <div className="page-header">
@@ -44,15 +53,12 @@ export function About({ diagnostics }: AboutProps) {
       <section className="card stack">
         <div className="row">
           <h2>Updates</h2>
-          <span className="pill">Phase 4</span>
+          <span className="pill">{updateStatusLabel(updateStatus)}</span>
         </div>
-        <p className="muted">
-          Update checks will use GitHub Releases. This button is present so the About view is ready
-          for that work.
-        </p>
+        <p className="muted">{updateStatusMessage(updateStatus)}</p>
         <div>
-          <button className="btn" type="button" disabled>
-            Check for updates
+          <button className="btn" type="button" onClick={onCheckUpdates} disabled={checkingUpdates}>
+            {checkingUpdates ? "Checking…" : "Check for updates"}
           </button>
         </div>
       </section>

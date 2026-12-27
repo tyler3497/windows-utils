@@ -8,6 +8,8 @@ use parking_lot::Mutex;
 use windows_utils_core::{Database, EventBus};
 use youtube_player::YoutubePlayerController;
 
+use crate::updater::UpdateCheckResult;
+
 pub struct AppState {
     pub db: Arc<Database>,
     pub db_path: PathBuf,
@@ -21,6 +23,8 @@ pub struct AppState {
     pub audio_switcher: Arc<AudioSwitcherController>,
     pub youtube_player: Arc<YoutubePlayerController>,
     pub shortcut_status: Mutex<ShortcutStatus>,
+    pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
+    pub last_update_check: Mutex<Option<UpdateCheckResult>>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,6 +60,8 @@ impl AppState {
             audio_switcher,
             youtube_player,
             shortcut_status: Mutex::new(ShortcutStatus::default()),
+            pending_update: Mutex::new(None),
+            last_update_check: Mutex::new(None),
         }
     }
 }

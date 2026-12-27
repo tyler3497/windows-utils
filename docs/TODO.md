@@ -60,15 +60,20 @@ Manual checks that still need two physical outputs:
 
 ## Phase 4 — Updates
 
-- [ ] Configure the Tauri updater against GitHub Releases
-- [ ] Check for updates on startup when the preference is enabled
-- [ ] Support stable and preview channels
-- [ ] Wire Dashboard and About update cards to real status
-- [ ] Sign release artifacts
+- [x] Configure the Tauri updater against GitHub Releases
+- [x] Check for updates on startup when the preference is enabled
+- [x] Support stable and preview channels
+- [x] Wire Dashboard and About update cards to real status
+- [x] Sign release artifacts
+- [x] GitHub Actions CI on `windows-latest` for fmt, clippy, tests, and frontend builds
+- [x] GitHub Actions release workflow for signed NSIS/MSI installers and `latest.json`
+- [x] In-app update banner with download progress and Install & Restart
+
+Before the first signed release, Tyler still needs to generate the updater keypair and add the GitHub secrets. Follow [RELEASING.md](RELEASING.md).
 
 ## Phase 5 — Desktop integration and polish
 
-- [ ] Launch at Windows startup
+- [x] Launch at Windows startup
 - [x] System tray icon, minimize to tray, start minimized
 - [ ] Installer packaging and icons
 - [ ] Accessibility and keyboard navigation pass

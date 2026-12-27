@@ -3,6 +3,7 @@ mod error;
 mod shortcut;
 mod state;
 mod tray;
+mod updater;
 
 use std::sync::Arc;
 
@@ -30,6 +31,12 @@ pub fn run() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let app_data = app.path().app_data_dir().map_err(|err| {
                 std::io::Error::other(format!("failed to resolve app data dir: {err}"))
@@ -102,6 +109,8 @@ pub fn run() {
                 shortcut::apply_from_settings(app.handle(), &switcher_settings);
             }
             commands::apply_window_preferences(app.handle(), &settings);
+            commands::apply_autostart(app.handle(), settings.launch_at_startup);
+            updater::spawn_startup_update_check(app.handle().clone());
 
             spawn_audio_event_forwarder(
                 app.handle().clone(),
@@ -155,6 +164,9 @@ pub fn run() {
             commands::set_youtube_volume,
             commands::refresh_youtube_audio_routing,
             commands::clear_youtube_fallback_notice,
+            commands::check_for_updates,
+            commands::install_update,
+            commands::get_update_status,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Windows Utils")
