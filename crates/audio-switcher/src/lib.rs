@@ -12,7 +12,9 @@ pub use engine::{
     AudioSwitcherController, AudioSwitcherSnapshot, DeviceSlot, SwitcherError, SwitcherResult,
 };
 pub use settings::AudioSwitcherSettings;
-pub use toggle::{plan_toggle, TogglePlan, TogglePlanError, ToggleReason};
+pub use toggle::{
+    plan_toggle, plan_toggle_with_availability, TogglePlan, TogglePlanError, ToggleReason,
+};
 
 use std::sync::Arc;
 
@@ -252,13 +254,29 @@ mod tests {
     }
 
     #[test]
-    fn toggle_uses_fallback_when_neither_preferred_device_is_active() {
+    fn toggle_uses_device_a_when_neither_preferred_device_is_active() {
         let (controller, _audio, _, _) = controller();
         configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
         controller.select_device("mock-hdmi").unwrap();
 
         let snapshot = controller.toggle().unwrap();
-        assert_eq!(snapshot.current_device.unwrap().id.as_str(), "mock-hdmi");
+        assert_eq!(
+            snapshot.current_device.unwrap().id.as_str(),
+            "mock-speakers"
+        );
+    }
+
+    #[test]
+    fn toggle_uses_device_b_when_neither_is_active_and_a_is_unavailable() {
+        let (controller, audio, _, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+        controller.select_device("mock-hdmi").unwrap();
+        audio
+            .set_device_available(&DeviceId::new("mock-speakers"), false)
+            .unwrap();
+
+        let snapshot = controller.toggle().unwrap();
+        assert_eq!(snapshot.current_device.unwrap().id.as_str(), "mock-headset");
     }
 
     #[test]

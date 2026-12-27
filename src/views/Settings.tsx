@@ -381,7 +381,9 @@ function YoutubePlayerSettingsSection() {
     try {
       const saved = await setModuleSettings("youtube-player", next);
       setValues(saved);
-      setStatus("Saved.");
+      setStatus(
+        "Saved. Only the YouTube player output device was updated; the Windows default playback device is unchanged.",
+      );
     } catch (err) {
       setStatus(err instanceof Error ? err.message : String(err));
     }
@@ -391,7 +393,8 @@ function YoutubePlayerSettingsSection() {
     <section className="card stack">
       <h2>YouTube Player</h2>
       <p className="muted">
-        Player output: {boundName ?? "Windows default"} · Windows default: {defaultName ?? "unknown"}
+        Player output: {boundName ?? "Windows default"} · Windows default: {defaultName ?? "unknown"}.
+        Changing the remembered player device does not change the Windows default output.
       </p>
       <div className="field">
         <label htmlFor="youtube-remembered-device">Remembered output device</label>
@@ -425,7 +428,7 @@ function YoutubePlayerSettingsSection() {
         />
       ) : null}
       {status ? (
-        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
+        <p className={status.startsWith("Saved.") ? "muted" : "danger-text"} role="status">
           {status}
         </p>
       ) : null}

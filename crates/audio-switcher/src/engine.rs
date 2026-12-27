@@ -9,7 +9,7 @@ use tracing::{info, warn};
 use windows_utils_core::{EventBus, HubEvent};
 
 use crate::settings::AudioSwitcherSettings;
-use crate::toggle::{plan_toggle, TogglePlanError};
+use crate::toggle::{plan_toggle_with_availability, TogglePlanError};
 use crate::MODULE_ID;
 
 /// Snapshot of one configured slot (A, B, or fallback).
@@ -138,9 +138,25 @@ impl AudioSwitcherController {
 
     pub fn toggle(&self) -> SwitcherResult<AudioSwitcherSnapshot> {
         let settings = self.load_settings()?;
+        let devices = self.audio.list_devices().unwrap_or_default();
         let current = self.audio.default_playback_device().ok();
         let current_id = current.as_ref().map(|device| device.id.as_str());
-        let plan = plan_toggle(current_id, &settings)?;
+        let device_a_available = settings.device_a.as_deref().is_some_and(|id| {
+            devices
+                .iter()
+                .any(|device| device.id.as_str() == id && device.is_available)
+        });
+        let device_b_available = settings.device_b.as_deref().is_some_and(|id| {
+            devices
+                .iter()
+                .any(|device| device.id.as_str() == id && device.is_available)
+        });
+        let plan = plan_toggle_with_availability(
+            current_id,
+            &settings,
+            device_a_available,
+            device_b_available,
+        )?;
         self.select_device_id(&plan.target_id)?;
         info!(
             target = %plan.target_id,

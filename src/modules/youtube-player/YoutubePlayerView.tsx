@@ -33,6 +33,7 @@ export function YoutubePlayerView(_props: ModuleViewProps) {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [ready, setReady] = useState(false);
+  const [routeNotice, setRouteNotice] = useState<string | null>(null);
   const playerRef = useRef<YoutubePlayerHandle | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -160,7 +161,13 @@ export function YoutubePlayerView(_props: ModuleViewProps) {
 
   async function onSelectDevice(deviceId: string) {
     try {
-      setState(await selectYoutubeOutputDevice(deviceId));
+      const next = await selectYoutubeOutputDevice(deviceId);
+      setState(next);
+      const playerName = next.boundDevice?.name ?? "the selected device";
+      const windowsDefault = next.defaultDevice?.name ?? "the current Windows default";
+      setRouteNotice(
+        `YouTube player output is now ${playerName}. The Windows default playback device remains ${windowsDefault}.`,
+      );
     } catch (err) {
       setPlayerError(err instanceof Error ? err.message : String(err));
     }
@@ -227,6 +234,17 @@ export function YoutubePlayerView(_props: ModuleViewProps) {
         <h1>YouTube Player</h1>
         <p>Official embedded playback with an independent Windows output device.</p>
       </div>
+
+      {routeNotice ? (
+        <div className="banner" role="status">
+          <div className="row">
+            <span>{routeNotice}</span>
+            <button className="btn" type="button" onClick={() => setRouteNotice(null)}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {state?.fallbackNotice ? (
         <div className="banner" role="status">
@@ -357,8 +375,9 @@ export function YoutubePlayerView(_props: ModuleViewProps) {
           <div>
             <h2>Audio output device</h2>
             <p className="muted">
-              Player output: <strong>{boundName}</strong>
-              <span> · Windows default: {defaultName}</span>
+              Changes here update only the YouTube player output
+              (<strong>{boundName}</strong>). The Windows default playback device stays{" "}
+              {defaultName}.
             </p>
           </div>
         </div>

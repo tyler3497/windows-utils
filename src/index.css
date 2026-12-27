@@ -447,6 +447,17 @@ html.dark .toggle.on {
   gap: 6px;
 }
 
+.module-keepalive-hidden {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 960px;
+  height: 540px;
+  overflow: hidden;
+  opacity: 0.01;
+  pointer-events: none;
+}
+
 .youtube-stage:fullscreen {
   background: #000;
   color: white;

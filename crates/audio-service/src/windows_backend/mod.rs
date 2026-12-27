@@ -107,6 +107,16 @@ impl AudioService for WindowsAudioService {
         }
 
         set_default_endpoint(device_id.as_str())?;
+
+        let confirmed = self.default_playback_device()?;
+        if confirmed.id != *device_id {
+            return Err(AudioError::Backend(format!(
+                "Windows reported '{}' as the default playback device after switching to {} ({}).",
+                confirmed.name,
+                device.name,
+                device_id.as_str()
+            )));
+        }
         debug!(device_id = device_id.as_str(), name = %device.name, "switched default playback device");
 
         let _ = self.events.send(AudioEvent::DefaultDeviceChanged {

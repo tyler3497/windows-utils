@@ -27,7 +27,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Toggle the default playback device between two outputs with a global shortcut.",
     icon: "speaker",
-    version: "0.1.0",
+    version: "0.1.1",
     capabilities: ["settings", "audioDevices", "globalShortcut"],
     initialized: true,
     error: null,
@@ -38,7 +38,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Play YouTube audio through a dedicated output device without changing the system default.",
     icon: "play",
-    version: "0.1.0",
+    version: "0.1.1",
     capabilities: ["settings", "processAudioRouting", "embeddedPlayback"],
     initialized: true,
     error: null,
@@ -128,8 +128,25 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) {
+    return err.message;
+  }
+  if (typeof err === "string") {
+    return err;
+  }
+  if (err && typeof err === "object" && "message" in err && typeof err.message === "string") {
+    return err.message;
+  }
+  return String(err);
+}
+
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  return invoke<T>(command, args);
+  try {
+    return await invoke<T>(command, args);
+  } catch (err) {
+    throw new Error(errorMessage(err));
+  }
 }
 
 export async function getModuleCatalog(): Promise<ModuleCatalog> {
@@ -231,7 +248,7 @@ export async function getHealth(): Promise<HealthStatus> {
   if (!isTauriRuntime()) {
     return {
       ok: true,
-      appVersion: "0.1.0",
+      appVersion: "0.1.1",
       databaseOk: true,
       moduleCount: FALLBACK_MODULES.length,
       failedModules: 0,
@@ -244,7 +261,7 @@ export async function getDiagnostics(): Promise<Diagnostics> {
   if (!isTauriRuntime()) {
     return {
       appName: "Windows Utils",
-      appVersion: "0.1.0",
+      appVersion: "0.1.1",
       databasePath: "(browser preview)",
       databaseOk: true,
       schemaVersion: 2,
@@ -282,14 +299,21 @@ export async function toggleAudioOutput(): Promise<AudioSwitcherState> {
   if (!isTauriRuntime()) {
     const settings = previewSettings();
     const current = previewDevices.find((device) => device.isDefault)?.id ?? null;
-    let target = settings.fallbackDevice;
+    let target = settings.deviceA;
     if (current && current === settings.deviceA) {
       target = settings.deviceB;
     } else if (current && current === settings.deviceB) {
       target = settings.deviceA;
+    } else if (settings.deviceA) {
+      const deviceA = previewDevices.find((device) => device.id === settings.deviceA);
+      if (!deviceA?.isAvailable && settings.deviceB) {
+        target = settings.deviceB;
+      }
+    } else {
+      target = settings.deviceB;
     }
     if (!target) {
-      throw new Error("Configure Device A, Device B, and a fallback device in Settings.");
+      throw new Error("Configure Device A and Device B in Settings.");
     }
     return previewSelect(target);
   }
@@ -428,11 +452,7 @@ export async function subscribeAudioSwitcher(
     };
   }
   return listen<AudioSwitcherState>("audio-switcher://changed", (event) => {
-    onChange({
-      ...event.payload,
-      shortcutRegistered: true,
-      shortcutError: null,
-    });
+    onChange(event.payload);
   });
 }
 

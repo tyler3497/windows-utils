@@ -69,13 +69,13 @@ The Windows `AudioService` talks to Core Audio:
 - `IMMNotificationClient` runs on a dedicated COM thread and forwards add/remove/state/default/property changes
 - Undocumented `IPolicyConfig::SetDefaultEndpoint` switches the console, multimedia, and communications roles
 
-Switching is isolated in `crates/audio-service/src/windows_backend/policy_config.rs`. The implementation does not use `IAudioEndpointVolume` and does not shell out to PowerShell or other executables.
+Switching is isolated in `crates/audio-service/src/windows_backend/policy_config.rs`. The implementation pairs `CPolicyConfigClient` with `IPolicyConfig` (`SetDefaultEndpoint` at vtable slot 13) and falls back to `CPolicyConfigVistaClient` / `IPolicyConfigVista` (slot 12). After a switch it confirms `GetDefaultAudioEndpoint` reports the requested device. The implementation does not use `IAudioEndpointVolume` and does not shell out to PowerShell or other executables.
 
 The audio switcher keeps Device A, Device B, a fallback device, and a global shortcut. Toggle behavior:
 
 1. If Device A is the current default, switch to Device B
 2. If Device B is the current default, switch to Device A
-3. Otherwise switch to the configured fallback device
+3. Otherwise switch to Device A, or Device B when Device A is unavailable
 
 If a preferred device disappears, the controller attempts the fallback when it is available and otherwise reports a clear error. The UI and tray refresh from `audio-switcher://changed` events instead of polling.
 
@@ -114,8 +114,9 @@ WebView2 uses the Edge/Chromium process model. Audio is rendered by `msedgewebvi
 The router does **not** target every `msedgewebview2.exe` on the machine. It:
 
 1. Walks descendants of the current host process
-2. Collects WebView2 helpers in that tree
+2. Collects the WebView2 `audio.mojom.AudioService` helper in that tree
 3. Adds Core Audio session PIDs that belong to the same tree, scanning every active render endpoint so a session that already moved off the default device is still found
+4. Leaves the Tauri host PID and non-audio WebView2 helpers unrouted so `GetDefaultAudioEndpoint` in the hub continues to report the Windows default
 
 That keeps the player's persisted endpoint independent of the Windows default and avoids binding unrelated apps. A remaining Windows limitation is that persisted app routing is keyed by process identity; shutdown therefore clears the player's overrides so a leftover `msedgewebview2.exe` policy cannot linger after the hub exits.
 
@@ -126,7 +127,7 @@ The main Tauri window hosts both the hub UI and the YouTube embed, so they share
 - On startup the controller restores `rememberedOutputDevice` when that endpoint is still active.
 - If the remembered device is missing, playback falls back to the current Windows default and the UI shows a non-blocking banner. The remembered id is kept so a later reconnect can restore it.
 - `AudioService` device-change events re-evaluate the binding. Changing the Windows default device does not rewrite the player's persisted endpoint.
-- A short background refresh re-applies the binding when WebView2 starts its Audio service after the first play command.
+- A short background refresh routes newly discovered WebView2 audio PIDs after the first play command. Already-routed PIDs are left alone so playback is not interrupted.
 - Exit clears every routed PID.
 
 ## GitHub Releases updater (Phase 4)

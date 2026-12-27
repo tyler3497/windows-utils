@@ -7,9 +7,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 use windows_utils_core::{EventBus, HubEvent};
-use youtube_service::{
-    clear_processes, player_audio_pids, route_processes, ProcessAudioRouter, RouterError,
-};
+use youtube_service::{clear_processes, player_audio_pids, ProcessAudioRouter, RouterError};
 
 use crate::settings::YoutubePlayerSettings;
 use crate::MODULE_ID;
@@ -117,6 +115,9 @@ impl YoutubePlayerController {
 
     /// Restore the remembered device when it is still connected.
     pub fn restore_on_startup(&self) -> PlayerResult<YoutubePlayerSnapshot> {
+        // A previous build may have persisted a route on the hub process.
+        // Clear it so GetDefaultAudioEndpoint keeps reporting the Windows default.
+        let _ = self.router.clear_process_routing(std::process::id());
         let settings = self.load_settings()?;
         let devices = self.available_devices()?;
         let default = self.default_device();
@@ -215,12 +216,13 @@ impl YoutubePlayerController {
         let mut settings = self.load_settings()?;
         settings.remembered_output_device = Some(device_id.to_string());
         self.save_settings(&settings)?;
-        self.bind_device(device_id, false)?;
+        if let Err(err) = self.bind_device(device_id, false) {
+            warn!(error = %err, "YouTube output selected before an audio process was ready");
+        }
         {
             let mut runtime = self.runtime.lock();
             runtime.fallback_notice = None;
             runtime.fell_back = false;
-            runtime.last_error = None;
         }
         self.publish_and_snapshot()
     }
@@ -250,7 +252,7 @@ impl YoutubePlayerController {
         }
         let bound = self.runtime.lock().bound_device_id.clone();
         if let Some(device_id) = bound {
-            self.apply_route(&device_id)?;
+            self.route_new_pids(&device_id)?;
         }
         self.snapshot()
     }
@@ -277,7 +279,7 @@ impl YoutubePlayerController {
                     runtime.last_error = None;
                     info!(device_id = %remembered_id, "remembered YouTube output reconnected");
                 } else {
-                    self.apply_route(remembered_id)?;
+                    self.route_new_pids(remembered_id)?;
                 }
                 return self.publish_and_snapshot();
             }
@@ -349,32 +351,97 @@ impl YoutubePlayerController {
     }
 
     fn bind_device(&self, device_id: &str, fallback: bool) -> PlayerResult<()> {
-        self.apply_route(device_id)?;
-        let mut runtime = self.runtime.lock();
-        runtime.bound_device_id = Some(device_id.to_string());
-        if !fallback {
-            runtime.fell_back = false;
+        {
+            let mut runtime = self.runtime.lock();
+            runtime.bound_device_id = Some(device_id.to_string());
+            if !fallback {
+                runtime.fell_back = false;
+            }
         }
-        Ok(())
+        self.apply_route(device_id)
     }
 
     fn apply_route(&self, device_id: &str) -> PlayerResult<()> {
         let pids = player_audio_pids();
-        match route_processes(self.router.as_ref(), &pids, device_id) {
-            Ok(()) => {
-                self.runtime.lock().routed_pids = pids;
-                self.runtime.lock().last_error = None;
-                Ok(())
+        self.route_pids(device_id, &pids, true)
+    }
+
+    /// Route only PIDs that are not already bound to `device_id`.
+    ///
+    /// Re-applying `SetPersistedDefaultAudioEndpoint` to a live audio process
+    /// interrupts playback and produces crackling, so refresh ticks and device
+    /// notifications must leave already-routed PIDs alone.
+    fn route_new_pids(&self, device_id: &str) -> PlayerResult<()> {
+        let pids = player_audio_pids();
+        self.route_pids(device_id, &pids, false)
+    }
+
+    fn route_pids(&self, device_id: &str, pids: &[u32], force: bool) -> PlayerResult<()> {
+        let already_routed = if force {
+            Vec::new()
+        } else {
+            let runtime = self.runtime.lock();
+            if runtime.bound_device_id.as_deref() == Some(device_id) {
+                runtime.routed_pids.clone()
+            } else {
+                Vec::new()
             }
-            Err(err) => {
-                // Cache the intended PIDs even if Windows has not opened an
-                // audio session yet. A later refresh retries the bind.
-                self.runtime.lock().routed_pids = pids;
-                self.runtime.lock().last_error = Some(err.to_string());
-                warn!(device_id, error = %err, "failed to route YouTube player audio");
-                Err(err.into())
+        };
+
+        let pending: Vec<u32> = pids
+            .iter()
+            .copied()
+            .filter(|pid| !already_routed.contains(pid))
+            .collect();
+        if pending.is_empty() {
+            let mut runtime = self.runtime.lock();
+            runtime.routed_pids.retain(|pid| pids.contains(pid));
+            if pids.is_empty() {
+                runtime.last_error = None;
+            }
+            return Ok(());
+        }
+
+        let mut first_error = None;
+        let mut succeeded = Vec::new();
+        for pid in &pending {
+            match self.router.set_process_output_device(*pid, device_id) {
+                Ok(()) => succeeded.push(*pid),
+                Err(err) => {
+                    if first_error.is_none() {
+                        first_error = Some(err);
+                    }
+                }
             }
         }
+
+        {
+            let mut runtime = self.runtime.lock();
+            if force {
+                runtime.routed_pids = succeeded.clone();
+            } else {
+                for pid in &succeeded {
+                    if !runtime.routed_pids.contains(pid) {
+                        runtime.routed_pids.push(*pid);
+                    }
+                }
+            }
+            runtime.routed_pids.retain(|pid| pids.contains(pid));
+            runtime.routed_pids.sort_unstable();
+            if let Some(err) = &first_error {
+                runtime.last_error = Some(err.to_string());
+            } else {
+                runtime.last_error = None;
+            }
+        }
+
+        if succeeded.is_empty() {
+            if let Some(err) = first_error {
+                warn!(device_id, error = %err, "failed to route YouTube player audio");
+                return Err(err.into());
+            }
+        }
+        Ok(())
     }
 
     fn available_devices(&self) -> PlayerResult<Vec<AudioDevice>> {

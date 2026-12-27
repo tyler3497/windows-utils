@@ -14,12 +14,12 @@ pub struct ComGuard {
 impl ComGuard {
     pub fn new() -> RouterResult<Self> {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        let should_uninitialize_com = if hr == S_OK || hr == S_FALSE {
+        let should_uninitialize_com = if hr == S_OK {
             true
-        } else if hr == RPC_E_CHANGED_MODE {
+        } else if hr == S_FALSE || hr == RPC_E_CHANGED_MODE || hr.is_ok() {
+            // COM was already initialized on this thread. Do not tear down an
+            // apartment we did not create.
             false
-        } else if hr.is_ok() {
-            true
         } else {
             return Err(RouterError::Backend(format!(
                 "CoInitializeEx failed: {hr:?}"

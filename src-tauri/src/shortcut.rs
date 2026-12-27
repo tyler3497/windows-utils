@@ -74,17 +74,36 @@ pub fn handle_shortcut(app: &AppHandle, _shortcut: &Shortcut, state: ShortcutSta
         return;
     };
     match app_state.audio_switcher.toggle() {
-        Ok(snapshot) => {
-            let _ = app.emit("audio-switcher://changed", snapshot);
+        Ok(_) => {
+            emit_switcher_state(app, &app_state);
             tray::refresh_tray(app);
         }
         Err(err) => {
             warn!(error = %err, "global shortcut toggle failed");
-            if let Ok(snapshot) = app_state.audio_switcher.snapshot() {
-                let _ = app.emit("audio-switcher://changed", snapshot);
-            }
+            app_state
+                .audio_switcher
+                .record_shortcut_error(format!("Shortcut toggle failed: {err}"));
+            emit_switcher_state(app, &app_state);
             tray::refresh_tray(app);
         }
+    }
+}
+
+fn emit_switcher_state(app: &AppHandle, state: &AppState) {
+    if let Ok(snapshot) = state.audio_switcher.snapshot() {
+        let status = state.shortcut_status.lock().clone();
+        let payload = serde_json::json!({
+            "devices": snapshot.devices,
+            "currentDevice": snapshot.current_device,
+            "deviceA": snapshot.device_a,
+            "deviceB": snapshot.device_b,
+            "fallback": snapshot.fallback,
+            "settings": snapshot.settings,
+            "lastError": snapshot.last_error,
+            "shortcutRegistered": status.registered,
+            "shortcutError": status.error,
+        });
+        let _ = app.emit("audio-switcher://changed", payload);
     }
 }
 
