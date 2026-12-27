@@ -53,7 +53,7 @@ jobs:
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
           & "$env:GITHUB_WORKSPACE\scripts\verify-release-version.ps1" -Tag $tag
-          if ($LASTEXITCODE -ne 0) {
+          if ($LASTEXITCODE) {
             throw "Release version verification failed."
           }
 
