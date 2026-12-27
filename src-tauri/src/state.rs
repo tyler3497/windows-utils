@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use audio_service::AudioService;
+use audio_switcher::AudioSwitcherController;
 use module_api::{ModuleContext, ModuleManager};
 use parking_lot::Mutex;
 use windows_utils_core::{Database, EventBus};
@@ -14,9 +16,19 @@ pub struct AppState {
     pub started_at: String,
     pub audio_backend: String,
     pub youtube_router_backend: String,
+    pub audio: Arc<dyn AudioService>,
+    pub audio_switcher: Arc<AudioSwitcherController>,
+    pub shortcut_status: Mutex<ShortcutStatus>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ShortcutStatus {
+    pub registered: bool,
+    pub error: Option<String>,
 }
 
 impl AppState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         db: Arc<Database>,
         db_path: PathBuf,
@@ -25,6 +37,8 @@ impl AppState {
         module_ctx: ModuleContext,
         audio_backend: impl Into<String>,
         youtube_router_backend: impl Into<String>,
+        audio: Arc<dyn AudioService>,
+        audio_switcher: Arc<AudioSwitcherController>,
     ) -> Self {
         Self {
             db,
@@ -35,6 +49,9 @@ impl AppState {
             started_at: chrono::Utc::now().to_rfc3339(),
             audio_backend: audio_backend.into(),
             youtube_router_backend: youtube_router_backend.into(),
+            audio,
+            audio_switcher,
+            shortcut_status: Mutex::new(ShortcutStatus::default()),
         }
     }
 }

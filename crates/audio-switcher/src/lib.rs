@@ -1,7 +1,18 @@
 //! Module 1: Audio Device Switcher.
 //!
-//! Phase 1 registers the module, persists its settings schema, and exposes a
-//! placeholder UI. Hardware switching via Core Audio is scheduled for Phase 2.
+//! The module registers settings and capabilities. Runtime switching lives in
+//! [`AudioSwitcherController`], which the Tauri host owns so IPC, tray, and the
+//! global shortcut share one implementation.
+
+mod engine;
+mod settings;
+mod toggle;
+
+pub use engine::{
+    AudioSwitcherController, AudioSwitcherSnapshot, DeviceSlot, SwitcherError, SwitcherResult,
+};
+pub use settings::AudioSwitcherSettings;
+pub use toggle::{plan_toggle, TogglePlan, TogglePlanError, ToggleReason};
 
 use std::sync::Arc;
 
@@ -10,7 +21,6 @@ use module_api::{
     Capability, ModuleContext, ModuleResult, ModuleSettingsSchema, SettingField, SettingKind,
     UtilityModule,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::info;
 
@@ -21,27 +31,6 @@ const CAPABILITIES: &[Capability] = &[
     Capability::AudioDevices,
     Capability::GlobalShortcut,
 ];
-
-/// Persisted settings for the audio switcher.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AudioSwitcherSettings {
-    pub device_a: Option<String>,
-    pub device_b: Option<String>,
-    pub fallback_device: Option<String>,
-    pub global_shortcut: String,
-}
-
-impl Default for AudioSwitcherSettings {
-    fn default() -> Self {
-        Self {
-            device_a: None,
-            device_b: None,
-            fallback_device: None,
-            global_shortcut: "Ctrl+Alt+A".into(),
-        }
-    }
-}
 
 pub struct AudioSwitcherModule {
     audio: Arc<dyn AudioService>,
@@ -103,7 +92,8 @@ impl UtilityModule for AudioSwitcherModule {
                 SettingField {
                     key: "fallbackDevice".into(),
                     label: "Fallback device".into(),
-                    description: "Device selected when A or B is unavailable.".into(),
+                    description: "Device selected when neither A nor B is the current output."
+                        .into(),
                     kind: SettingKind::Device,
                     default: json!(defaults.fallback_device),
                 },
@@ -113,6 +103,14 @@ impl UtilityModule for AudioSwitcherModule {
                     description: "System-wide shortcut that toggles Device A and Device B.".into(),
                     kind: SettingKind::Shortcut,
                     default: json!(defaults.global_shortcut),
+                },
+                SettingField {
+                    key: "shortcutEnabled".into(),
+                    label: "Enable global shortcut".into(),
+                    description:
+                        "Turn the Device A / Device B shortcut on or off without restarting.".into(),
+                    kind: SettingKind::Boolean,
+                    default: json!(defaults.shortcut_enabled),
                 },
             ],
         }
@@ -137,10 +135,12 @@ impl UtilityModule for AudioSwitcherModule {
                         .map_err(|err| module_api::ModuleError::Message(err.to_string()))?;
                 }
             }
+        } else if existing.get("shortcutEnabled").is_none() {
+            ctx.settings()
+                .set(MODULE_ID, "shortcutEnabled", json!(true))
+                .map_err(|err| module_api::ModuleError::Message(err.to_string()))?;
         }
 
-        // Touch the injected service so the host wiring is exercised without
-        // performing a real device switch in Phase 1.
         let device_count = self
             .audio
             .list_devices()
@@ -148,7 +148,7 @@ impl UtilityModule for AudioSwitcherModule {
             .unwrap_or(0);
         info!(
             module_id = MODULE_ID,
-            device_count, "audio switcher initialized (hardware switching scheduled for Phase 2)"
+            device_count, "audio switcher initialized"
         );
         self.initialized = true;
         Ok(())
@@ -164,10 +164,39 @@ impl UtilityModule for AudioSwitcherModule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use audio_service::MockAudioService;
+    use audio_service::{AudioEvent, DeviceId, MockAudioService};
     use module_api::ModuleContext;
     use std::sync::Arc;
-    use windows_utils_core::{Database, EventBus};
+    use windows_utils_core::{Database, EventBus, HubEvent};
+
+    fn controller() -> (
+        AudioSwitcherController,
+        Arc<MockAudioService>,
+        EventBus,
+        Arc<Database>,
+    ) {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let event_bus = EventBus::new();
+        let ctx = ModuleContext::new(event_bus.clone(), db.clone());
+        let audio = Arc::new(MockAudioService::with_sample_devices());
+        let mut module = AudioSwitcherModule::new(audio.clone());
+        module.init(&ctx).unwrap();
+        let controller = AudioSwitcherController::new(audio.clone(), db.clone(), event_bus.clone());
+        (controller, audio, event_bus, db)
+    }
+
+    fn configure(
+        controller: &AudioSwitcherController,
+        a: &str,
+        b: &str,
+        fallback: &str,
+    ) -> AudioSwitcherSettings {
+        let mut settings = controller.load_settings().unwrap();
+        settings.device_a = Some(a.into());
+        settings.device_b = Some(b.into());
+        settings.fallback_device = Some(fallback.into());
+        controller.save_settings(&settings).unwrap()
+    }
 
     #[test]
     fn init_writes_default_settings() {
@@ -179,7 +208,138 @@ mod tests {
 
         let stored = db.get_module_settings(MODULE_ID).unwrap();
         assert_eq!(stored["globalShortcut"], json!("Ctrl+Alt+A"));
+        assert_eq!(stored["shortcutEnabled"], json!(true));
         assert!(stored["deviceA"].is_null());
         module.shutdown().unwrap();
+    }
+
+    #[test]
+    fn settings_round_trip_through_sqlite() {
+        let (controller, _, _, db) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+
+        let stored = db.get_module_settings(MODULE_ID).unwrap();
+        assert_eq!(stored["deviceA"], json!("mock-speakers"));
+        assert_eq!(stored["deviceB"], json!("mock-headset"));
+        assert_eq!(stored["fallbackDevice"], json!("mock-hdmi"));
+
+        let loaded = controller.load_settings().unwrap();
+        assert_eq!(loaded.device_a.as_deref(), Some("mock-speakers"));
+        assert_eq!(loaded.device_b.as_deref(), Some("mock-headset"));
+        assert_eq!(loaded.fallback_device.as_deref(), Some("mock-hdmi"));
+    }
+
+    #[test]
+    fn toggle_switches_a_to_b_and_back() {
+        let (controller, audio, _, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+
+        let after_first = controller.toggle().unwrap();
+        assert_eq!(
+            after_first.current_device.unwrap().id.as_str(),
+            "mock-headset"
+        );
+        assert_eq!(
+            audio.default_playback_device().unwrap().id.as_str(),
+            "mock-headset"
+        );
+
+        let after_second = controller.toggle().unwrap();
+        assert_eq!(
+            after_second.current_device.unwrap().id.as_str(),
+            "mock-speakers"
+        );
+    }
+
+    #[test]
+    fn toggle_uses_fallback_when_neither_preferred_device_is_active() {
+        let (controller, _audio, _, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+        controller.select_device("mock-hdmi").unwrap();
+
+        let snapshot = controller.toggle().unwrap();
+        assert_eq!(snapshot.current_device.unwrap().id.as_str(), "mock-hdmi");
+    }
+
+    #[test]
+    fn toggle_reports_disconnected_target() {
+        let (controller, audio, _, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+        audio
+            .set_device_available(&DeviceId::new("mock-headset"), false)
+            .unwrap();
+
+        let err = controller.toggle().unwrap_err();
+        assert!(
+            err.to_string().contains("not connected") || err.to_string().contains("disconnected")
+        );
+        let snapshot = controller.snapshot().unwrap();
+        assert!(!snapshot.device_b.available);
+        assert!(snapshot.last_error.is_some());
+        assert_eq!(
+            audio.default_playback_device().unwrap().id.as_str(),
+            "mock-speakers"
+        );
+    }
+
+    #[test]
+    fn manual_selection_switches_any_active_device() {
+        let (controller, audio, _, _) = controller();
+        let snapshot = controller.select_device("mock-hdmi").unwrap();
+        assert_eq!(snapshot.current_device.unwrap().id.as_str(), "mock-hdmi");
+        assert_eq!(
+            audio.default_playback_device().unwrap().id.as_str(),
+            "mock-hdmi"
+        );
+    }
+
+    #[test]
+    fn missing_device_selection_does_not_crash() {
+        let (controller, _, _, _) = controller();
+        let err = controller.select_device("unplugged-dac").unwrap_err();
+        assert!(err.to_string().contains("not connected"));
+    }
+
+    #[tokio::test]
+    async fn toggle_publishes_switcher_and_device_events() {
+        let (controller, audio, bus, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+        let mut hub = bus.subscribe();
+        let mut audio_rx = audio.subscribe_changes();
+
+        controller.toggle().unwrap();
+
+        let audio_event = audio_rx.recv().await.unwrap();
+        assert_eq!(
+            audio_event,
+            AudioEvent::DefaultDeviceChanged {
+                device_id: DeviceId::new("mock-headset")
+            }
+        );
+
+        let mut saw_switcher = false;
+        for _ in 0..4 {
+            if let Ok(event) = hub.try_recv() {
+                if event == HubEvent::AudioSwitcherChanged {
+                    saw_switcher = true;
+                    break;
+                }
+            }
+        }
+        assert!(saw_switcher);
+    }
+
+    #[test]
+    fn preferred_device_removal_falls_back() {
+        let (controller, audio, _, _) = controller();
+        configure(&controller, "mock-speakers", "mock-headset", "mock-hdmi");
+        controller.snapshot().unwrap();
+
+        audio
+            .set_device_available(&DeviceId::new("mock-speakers"), false)
+            .unwrap();
+        let snapshot = controller.handle_device_change().unwrap();
+        assert_eq!(snapshot.current_device.unwrap().id.as_str(), "mock-hdmi");
+        assert!(!snapshot.device_a.available);
     }
 }

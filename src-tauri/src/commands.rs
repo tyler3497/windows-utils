@@ -1,19 +1,32 @@
+use audio_service::AudioDevice;
+use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 use windows_utils_core::{
     AppSettings, Diagnostics, HealthStatus, HubEvent, ModuleInfo, ThemePreference,
 };
 use youtube_service::{parse_youtube_url, YoutubeUrl};
 
 use crate::error::{CommandError, CommandResult};
+use crate::shortcut;
 use crate::state::AppState;
+use crate::tray;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModuleCatalog {
     pub modules: Vec<ModuleInfo>,
     pub schemas: std::collections::HashMap<String, ModuleSettingsSchema>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSwitcherStateDto {
+    #[serde(flatten)]
+    pub snapshot: AudioSwitcherSnapshot,
+    pub shortcut_registered: bool,
+    pub shortcut_error: Option<String>,
 }
 
 #[tauri::command]
@@ -37,6 +50,7 @@ pub fn get_settings(state: State<AppState>) -> CommandResult<AppSettings> {
 
 #[tauri::command]
 pub fn update_settings(
+    app: AppHandle,
     state: State<AppState>,
     settings: AppSettings,
 ) -> CommandResult<AppSettings> {
@@ -45,6 +59,7 @@ pub fn update_settings(
     state.event_bus.publish(HubEvent::ThemeChanged {
         theme: settings.theme,
     });
+    apply_window_preferences(&app, &settings);
     Ok(settings)
 }
 
@@ -73,6 +88,7 @@ pub fn get_module_settings(
 
 #[tauri::command]
 pub fn set_module_settings(
+    app: AppHandle,
     state: State<AppState>,
     module_id: String,
     settings: serde_json::Value,
@@ -87,6 +103,19 @@ pub fn set_module_settings(
         module_id: module_id.clone(),
         key: "*".into(),
     });
+
+    if module_id == audio_switcher::MODULE_ID {
+        let parsed = AudioSwitcherSettings::from_json(&settings);
+        shortcut::apply_from_settings(&app, &parsed);
+        tray::refresh_tray(&app);
+        if let Ok(snapshot) = state.audio_switcher.snapshot() {
+            let _ = app.emit("audio-switcher://changed", snapshot);
+        }
+        if let Some(error) = state.shortcut_status.lock().error.clone() {
+            return Err(CommandError::new(error));
+        }
+    }
+
     Ok(state.db.get_module_settings(&module_id)?)
 }
 
@@ -122,4 +151,55 @@ pub fn diagnostics(state: State<AppState>) -> CommandResult<Diagnostics> {
 #[tauri::command]
 pub fn validate_youtube_url(url: String) -> CommandResult<YoutubeUrl> {
     Ok(parse_youtube_url(&url)?)
+}
+
+#[tauri::command]
+pub fn list_audio_devices(state: State<AppState>) -> CommandResult<Vec<AudioDevice>> {
+    Ok(state.audio.list_devices()?)
+}
+
+#[tauri::command]
+pub fn get_audio_switcher_state(state: State<AppState>) -> CommandResult<AudioSwitcherStateDto> {
+    let snapshot = state.audio_switcher.snapshot()?;
+    let status = state.shortcut_status.lock().clone();
+    Ok(AudioSwitcherStateDto {
+        snapshot,
+        shortcut_registered: status.registered,
+        shortcut_error: status.error,
+    })
+}
+
+#[tauri::command]
+pub fn toggle_audio_output(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioSwitcherStateDto> {
+    let snapshot = state.audio_switcher.toggle()?;
+    let _ = app.emit("audio-switcher://changed", snapshot.clone());
+    tray::refresh_tray(&app);
+    get_audio_switcher_state(state)
+}
+
+#[tauri::command]
+pub fn select_audio_device(
+    app: AppHandle,
+    state: State<AppState>,
+    device_id: String,
+) -> CommandResult<AudioSwitcherStateDto> {
+    let snapshot = state.audio_switcher.select_device(&device_id)?;
+    let _ = app.emit("audio-switcher://changed", snapshot.clone());
+    tray::refresh_tray(&app);
+    get_audio_switcher_state(state)
+}
+
+pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {
+    if let Some(window) = app.get_webview_window("main") {
+        if settings.start_minimized {
+            if settings.minimize_to_tray {
+                let _ = window.hide();
+            } else {
+                let _ = window.minimize();
+            }
+        }
+    }
 }

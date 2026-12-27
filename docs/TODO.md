@@ -23,14 +23,22 @@ Phased checklist for the Personal Windows Utility Hub.
 
 ## Phase 2 — Audio Switcher
 
-- [ ] Implement Windows `AudioService` with `IMMDeviceEnumerator`
-- [ ] Subscribe to device changes with `IMMNotificationClient`
-- [ ] Switch the default playback device through `IPolicyConfig`
-- [ ] Enumerate real devices in the Audio Switcher UI
-- [ ] Persist Device A, Device B, and fallback selections
-- [ ] Register and handle the global shortcut
-- [ ] Fall back when a preferred device disappears
-- [ ] Replace the Phase 1 mock audio backend in the host
+- [x] Implement Windows `AudioService` with `IMMDeviceEnumerator`
+- [x] Subscribe to device changes with `IMMNotificationClient`
+- [x] Switch the default playback device through `IPolicyConfig`
+- [x] Enumerate real devices in the Audio Switcher UI
+- [x] Persist Device A, Device B, and fallback selections
+- [x] Register and handle the global shortcut
+- [x] Fall back when a preferred device disappears
+- [x] Replace the Phase 1 mock audio backend in the host
+- [x] System tray menu for switch / Device A / Device B / open / exit
+- [x] Minimize to tray and start minimized window lifetime handling
+
+Manual checks that still need physical hardware:
+
+- Unplug and replug a USB headset or DAC and confirm the UI, tray, and fallback path update without restarting
+- Confirm the global shortcut toggles A/B while the window is hidden in the tray
+- Confirm a conflicting shortcut shows a clear error and does not crash the app
 
 ## Phase 3 — YouTube Player
 
@@ -52,7 +60,7 @@ Phased checklist for the Personal Windows Utility Hub.
 ## Phase 5 — Desktop integration and polish
 
 - [ ] Launch at Windows startup
-- [ ] System tray icon, minimize to tray, start minimized
+- [x] System tray icon, minimize to tray, start minimized
 - [ ] Installer packaging and icons
 - [ ] Accessibility and keyboard navigation pass
 - [ ] Crash diagnostics and log export

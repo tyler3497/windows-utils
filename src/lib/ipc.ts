@@ -1,7 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
+  DEFAULT_AUDIO_SWITCHER_SETTINGS,
   DEFAULT_SETTINGS,
   type AppSettings,
+  type AudioDevice,
+  type AudioSwitcherSettings,
+  type AudioSwitcherState,
+  type DeviceSlot,
   type Diagnostics,
   type HealthStatus,
   type ModuleCatalog,
@@ -55,7 +61,7 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
       {
         key: "fallbackDevice",
         label: "Fallback device",
-        description: "Device selected when A or B is unavailable.",
+        description: "Device selected when neither A nor B is the current output.",
         kind: "device",
         default: null,
       },
@@ -65,6 +71,13 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
         description: "System-wide shortcut that toggles Device A and Device B.",
         kind: "shortcut",
         default: "Ctrl+Alt+A",
+      },
+      {
+        key: "shortcutEnabled",
+        label: "Enable global shortcut",
+        description: "Turn the Device A / Device B shortcut on or off without restarting.",
+        kind: "boolean",
+        default: true,
       },
     ],
   },
@@ -88,8 +101,16 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
   },
 };
 
+const PREVIEW_DEVICES: AudioDevice[] = [
+  { id: "preview-speakers", name: "Preview Speakers", isDefault: true, isAvailable: true },
+  { id: "preview-headset", name: "Preview Headset", isDefault: false, isAvailable: true },
+  { id: "preview-hdmi", name: "Preview HDMI", isDefault: false, isAvailable: true },
+];
+
 let memorySettings: AppSettings = { ...DEFAULT_SETTINGS, updates: { ...DEFAULT_SETTINGS.updates } };
 const memoryModuleSettings: Record<string, Record<string, unknown>> = {};
+let previewDevices: AudioDevice[] = PREVIEW_DEVICES.map((device) => ({ ...device }));
+const previewListeners = new Set<(state: AudioSwitcherState) => void>();
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -142,6 +163,9 @@ export async function setModuleSettings(
 ): Promise<Record<string, unknown>> {
   if (!isTauriRuntime()) {
     memoryModuleSettings[moduleId] = settings;
+    if (moduleId === "audio-switcher") {
+      emitPreviewState();
+    }
     return settings;
   }
   return call<Record<string, unknown>>("set_module_settings", { moduleId, settings });
@@ -184,12 +208,132 @@ export async function validateYoutubeUrl(url: string): Promise<YoutubeUrl> {
   return call<YoutubeUrl>("validate_youtube_url", { url });
 }
 
+export async function listAudioDevices(): Promise<AudioDevice[]> {
+  if (!isTauriRuntime()) {
+    return previewDevices.filter((device) => device.isAvailable);
+  }
+  return call<AudioDevice[]>("list_audio_devices");
+}
+
+export async function getAudioSwitcherState(): Promise<AudioSwitcherState> {
+  if (!isTauriRuntime()) {
+    return previewState();
+  }
+  return call<AudioSwitcherState>("get_audio_switcher_state");
+}
+
+export async function toggleAudioOutput(): Promise<AudioSwitcherState> {
+  if (!isTauriRuntime()) {
+    const settings = previewSettings();
+    const current = previewDevices.find((device) => device.isDefault)?.id ?? null;
+    let target = settings.fallbackDevice;
+    if (current && current === settings.deviceA) {
+      target = settings.deviceB;
+    } else if (current && current === settings.deviceB) {
+      target = settings.deviceA;
+    }
+    if (!target) {
+      throw new Error("Configure Device A, Device B, and a fallback device in Settings.");
+    }
+    return previewSelect(target);
+  }
+  return call<AudioSwitcherState>("toggle_audio_output");
+}
+
+export async function selectAudioDevice(deviceId: string): Promise<AudioSwitcherState> {
+  if (!isTauriRuntime()) {
+    return previewSelect(deviceId);
+  }
+  return call<AudioSwitcherState>("select_audio_device", { deviceId });
+}
+
+export async function subscribeAudioSwitcher(
+  onChange: (state: AudioSwitcherState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewListeners.add(onChange);
+    return () => {
+      previewListeners.delete(onChange);
+    };
+  }
+  return listen<AudioSwitcherState>("audio-switcher://changed", (event) => {
+    onChange({
+      ...event.payload,
+      shortcutRegistered: true,
+      shortcutError: null,
+    });
+  });
+}
+
 function defaultsFor(moduleId: string): Record<string, unknown> {
   const schema = FALLBACK_SCHEMAS[moduleId];
   if (!schema) {
     return {};
   }
   return Object.fromEntries(schema.fields.map((field) => [field.key, field.default]));
+}
+
+function previewSettings(): AudioSwitcherSettings {
+  const stored = memoryModuleSettings["audio-switcher"] ?? defaultsFor("audio-switcher");
+  return {
+    deviceA: (stored.deviceA as string | null) ?? DEFAULT_AUDIO_SWITCHER_SETTINGS.deviceA,
+    deviceB: (stored.deviceB as string | null) ?? DEFAULT_AUDIO_SWITCHER_SETTINGS.deviceB,
+    fallbackDevice:
+      (stored.fallbackDevice as string | null) ?? DEFAULT_AUDIO_SWITCHER_SETTINGS.fallbackDevice,
+    globalShortcut:
+      (stored.globalShortcut as string | undefined) ?? DEFAULT_AUDIO_SWITCHER_SETTINGS.globalShortcut,
+    shortcutEnabled:
+      (stored.shortcutEnabled as boolean | undefined) ??
+      DEFAULT_AUDIO_SWITCHER_SETTINGS.shortcutEnabled,
+  };
+}
+
+function previewSlot(id: string | null): DeviceSlot {
+  if (!id) {
+    return { configuredId: null, name: null, available: false, isDefault: false };
+  }
+  const device = previewDevices.find((entry) => entry.id === id);
+  return {
+    configuredId: id,
+    name: device?.name ?? id,
+    available: Boolean(device?.isAvailable),
+    isDefault: Boolean(device?.isDefault),
+  };
+}
+
+function previewState(): AudioSwitcherState {
+  const settings = previewSettings();
+  return {
+    devices: previewDevices.filter((device) => device.isAvailable),
+    currentDevice: previewDevices.find((device) => device.isDefault) ?? null,
+    deviceA: previewSlot(settings.deviceA),
+    deviceB: previewSlot(settings.deviceB),
+    fallback: previewSlot(settings.fallbackDevice),
+    settings,
+    lastError: null,
+    shortcutRegistered: settings.shortcutEnabled,
+    shortcutError: null,
+  };
+}
+
+function previewSelect(deviceId: string): AudioSwitcherState {
+  const target = previewDevices.find((device) => device.id === deviceId && device.isAvailable);
+  if (!target) {
+    throw new Error(`Playback device '${deviceId}' is not connected.`);
+  }
+  previewDevices = previewDevices.map((device) => ({
+    ...device,
+    isDefault: device.id === deviceId,
+  }));
+  const state = previewState();
+  emitPreviewState(state);
+  return state;
+}
+
+function emitPreviewState(state: AudioSwitcherState = previewState()) {
+  for (const listener of previewListeners) {
+    listener(state);
+  }
 }
 
 function previewParseYoutubeUrl(input: string): YoutubeUrl {

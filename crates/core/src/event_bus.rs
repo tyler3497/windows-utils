@@ -15,6 +15,9 @@ pub enum HubEvent {
     ModuleFailed { id: String, message: String },
     ModuleShutdown { id: String },
     ModuleSettingsChanged { module_id: String, key: String },
+    AudioDevicesChanged,
+    AudioDefaultDeviceChanged { device_id: String },
+    AudioSwitcherChanged,
 }
 
 /// Cloneable broadcast bus used by the host and modules.
@@ -66,6 +69,28 @@ mod tests {
 
         let event = rx.recv().await.expect("event");
         assert_eq!(event, HubEvent::SettingsChanged);
+    }
+
+    #[tokio::test]
+    async fn audio_events_reach_subscribers() {
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+
+        bus.publish(HubEvent::AudioDefaultDeviceChanged {
+            device_id: "speakers".into(),
+        });
+        bus.publish(HubEvent::AudioSwitcherChanged);
+
+        assert_eq!(
+            rx.recv().await.expect("default change"),
+            HubEvent::AudioDefaultDeviceChanged {
+                device_id: "speakers".into()
+            }
+        );
+        assert_eq!(
+            rx.recv().await.expect("switcher change"),
+            HubEvent::AudioSwitcherChanged
+        );
     }
 
     #[test]

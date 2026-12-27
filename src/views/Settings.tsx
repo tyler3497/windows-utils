@@ -1,8 +1,17 @@
 import { useEffect, useState } from "react";
+import { DevicePicker } from "../components/DevicePicker";
+import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { Toggle } from "../components/Toggle";
-import { getModuleSettings, setModuleSettings } from "../lib/ipc";
+import {
+  getAudioSwitcherState,
+  getModuleSettings,
+  listAudioDevices,
+  setModuleSettings,
+  subscribeAudioSwitcher,
+} from "../lib/ipc";
 import type {
   AppSettings,
+  AudioDevice,
   ModuleInfo,
   ModuleSettingsSchema,
   ThemePreference,
@@ -74,13 +83,13 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         />
         <SettingToggle
           label="Minimize to tray"
-          description="Stored now. The tray icon and close-to-tray behavior land after the shell is complete."
+          description="Closing or minimizing the window hides it to the system tray."
           checked={draft.minimizeToTray}
           onChange={(minimizeToTray) => void persist({ ...draft, minimizeToTray })}
         />
         <SettingToggle
           label="Start minimized"
-          description="When enabled, the hub will open minimized once window lifetime handling is added."
+          description="Open the hub minimized, or hidden to the tray when Minimize to tray is enabled."
           checked={draft.startMinimized}
           onChange={(startMinimized) => void persist({ ...draft, startMinimized })}
         />
@@ -122,13 +131,17 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         </div>
       </section>
 
-      {modules.map((module) => (
-        <ModuleSettingsSection
-          key={module.id}
-          module={module}
-          schema={schemas[module.id]}
-        />
-      ))}
+      {modules.map((module) =>
+        module.id === "audio-switcher" ? (
+          <AudioSwitcherSettingsSection key={module.id} />
+        ) : (
+          <ModuleSettingsSection
+            key={module.id}
+            module={module}
+            schema={schemas[module.id]}
+          />
+        ),
+      )}
 
       <p className="muted">{saving ? "Saving…" : message}</p>
     </div>
@@ -154,6 +167,104 @@ function SettingToggle({
       </div>
       <Toggle checked={checked} onChange={onChange} label={label} />
     </div>
+  );
+}
+
+function AudioSwitcherSettingsSection() {
+  const [devices, setDevices] = useState<AudioDevice[]>([]);
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    async function load() {
+      const [stored, nextDevices, state] = await Promise.all([
+        getModuleSettings("audio-switcher"),
+        listAudioDevices(),
+        getAudioSwitcherState(),
+      ]);
+      setValues({
+        shortcutEnabled: true,
+        globalShortcut: "Ctrl+Alt+A",
+        ...stored,
+      });
+      setDevices(nextDevices);
+      if (state.shortcutError) {
+        setStatus(state.shortcutError);
+      }
+    }
+    void load();
+    let unlisten: (() => void) | undefined;
+    void subscribeAudioSwitcher(() => {
+      void listAudioDevices().then(setDevices);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  async function save(next: Record<string, unknown>) {
+    setValues(next);
+    try {
+      const saved = await setModuleSettings("audio-switcher", next);
+      setValues(saved);
+      setStatus("Saved.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <section className="card stack">
+      <h2>Audio Switcher</h2>
+      <div className="field">
+        <label htmlFor="audio-device-a">Device A</label>
+        <span className="muted">Primary playback device used by the toggle.</span>
+        <DevicePicker
+          id="audio-device-a"
+          value={(values.deviceA as string | null) ?? null}
+          devices={devices}
+          onChange={(deviceA) => void save({ ...values, deviceA })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="audio-device-b">Device B</label>
+        <span className="muted">Secondary playback device used by the toggle.</span>
+        <DevicePicker
+          id="audio-device-b"
+          value={(values.deviceB as string | null) ?? null}
+          devices={devices}
+          onChange={(deviceB) => void save({ ...values, deviceB })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="audio-fallback">Fallback device</label>
+        <span className="muted">Used when neither Device A nor Device B is the current output.</span>
+        <DevicePicker
+          id="audio-fallback"
+          value={(values.fallbackDevice as string | null) ?? null}
+          devices={devices}
+          onChange={(fallbackDevice) => void save({ ...values, fallbackDevice })}
+        />
+      </div>
+      <SettingToggle
+        label="Enable global shortcut"
+        description="Works while the hub is minimized to the tray. Changes apply immediately."
+        checked={Boolean(values.shortcutEnabled ?? true)}
+        onChange={(shortcutEnabled) => void save({ ...values, shortcutEnabled })}
+      />
+      <div className="field">
+        <label htmlFor="audio-shortcut">Global shortcut</label>
+        <ShortcutRecorder
+          id="audio-shortcut"
+          value={String(values.globalShortcut ?? "Ctrl+Alt+A")}
+          disabled={!Boolean(values.shortcutEnabled ?? true)}
+          onChange={(globalShortcut) => void save({ ...values, globalShortcut })}
+        />
+      </div>
+      {status ? <p className="muted">{status}</p> : null}
+    </section>
   );
 }
 
