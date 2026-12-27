@@ -39,12 +39,8 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --check
 
-      - name: cargo clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: cargo test
-        run: cargo test --workspace
-
+      # Tauri's generate_context! requires frontendDist (`../dist`) to exist, so
+      # the frontend must be built before clippy, tests, or cargo build.
       - name: npm ci
         run: npm ci
 
@@ -53,6 +49,12 @@ jobs:
 
       - name: npm run build
         run: npm run build
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
 
       - name: cargo build -p windows-utils
         run: cargo build -p windows-utils
