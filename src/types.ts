@@ -75,6 +75,24 @@ export interface YoutubeUrl {
   canonicalUrl: string;
 }
 
+export interface YoutubePlayerSettings {
+  rememberedOutputDevice: string | null;
+  volume: number;
+}
+
+export interface YoutubePlayerState {
+  devices: AudioDevice[];
+  defaultDevice: AudioDevice | null;
+  boundDevice: AudioDevice | null;
+  rememberedDeviceId: string | null;
+  rememberedDeviceAvailable: boolean;
+  volume: number;
+  routedPids: number[];
+  fallbackNotice: string | null;
+  lastError: string | null;
+  settings: YoutubePlayerSettings;
+}
+
 export interface AudioDevice {
   id: string;
   name: string;
@@ -127,4 +145,9 @@ export const DEFAULT_AUDIO_SWITCHER_SETTINGS: AudioSwitcherSettings = {
   fallbackDevice: null,
   globalShortcut: "Ctrl+Alt+A",
   shortcutEnabled: true,
+};
+
+export const DEFAULT_YOUTUBE_PLAYER_SETTINGS: YoutubePlayerSettings = {
+  rememberedOutputDevice: null,
+  volume: 80,
 };

@@ -6,6 +6,7 @@ use audio_switcher::AudioSwitcherController;
 use module_api::{ModuleContext, ModuleManager};
 use parking_lot::Mutex;
 use windows_utils_core::{Database, EventBus};
+use youtube_player::YoutubePlayerController;
 
 pub struct AppState {
     pub db: Arc<Database>,
@@ -18,6 +19,7 @@ pub struct AppState {
     pub youtube_router_backend: String,
     pub audio: Arc<dyn AudioService>,
     pub audio_switcher: Arc<AudioSwitcherController>,
+    pub youtube_player: Arc<YoutubePlayerController>,
     pub shortcut_status: Mutex<ShortcutStatus>,
 }
 
@@ -39,6 +41,7 @@ impl AppState {
         youtube_router_backend: impl Into<String>,
         audio: Arc<dyn AudioService>,
         audio_switcher: Arc<AudioSwitcherController>,
+        youtube_player: Arc<YoutubePlayerController>,
     ) -> Self {
         Self {
             db,
@@ -51,6 +54,7 @@ impl AppState {
             youtube_router_backend: youtube_router_backend.into(),
             audio,
             audio_switcher,
+            youtube_player,
             shortcut_status: Mutex::new(ShortcutStatus::default()),
         }
     }

@@ -42,12 +42,21 @@ Manual checks that still need physical hardware:
 
 ## Phase 3 — YouTube Player
 
-- [ ] Embed playback in an isolated WebView2 process
-- [ ] Implement `ProcessAudioRouter` with `IAudioPolicyConfigFactory`
-- [ ] Route only the player process tree to the chosen device
-- [ ] Restore remembered output device and volume
-- [ ] Keep system-wide default playback unchanged
-- [ ] Replace the Phase 1 mock router in the host
+- [x] Embed playback with the official YouTube IFrame Player API
+- [x] Implement `ProcessAudioRouter` with `IAudioPolicyConfigFactory`
+- [x] Route only the player process tree to the chosen device
+- [x] Restore remembered output device and volume
+- [x] Keep system-wide default playback unchanged
+- [x] Fall back and notify the UI when the remembered device disconnects
+- [x] Replace the Phase 1 mock router in the host
+- [x] Fluent player UI with transport controls, seek bar, and output selector
+
+Manual checks that still need two physical outputs:
+
+- Bind the player to headphones while speakers remain the Windows default
+- Confirm Audio Switcher default-device changes do not move the player
+- Unplug the player device and confirm fallback playback plus the UI banner
+- Restart the hub and confirm the remembered output and volume return
 
 ## Phase 4 — Updates
 

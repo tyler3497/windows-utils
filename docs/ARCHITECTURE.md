@@ -11,8 +11,8 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/module-api` | `UtilityModule` trait, module context, settings schema, `ModuleManager` |
 | `crates/audio-service` | `AudioService` trait, mock implementation, Windows Core Audio backend |
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
-| `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait and mock |
-| `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` |
+| `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
+| `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
 Rules:
@@ -25,7 +25,7 @@ Rules:
 ## Module registration flow
 
 1. The Tauri `setup` hook resolves the app data directory and opens `settings.db`.
-2. The host constructs shared services. Phase 2 injects the Windows Core Audio `AudioService` and the mock `ProcessAudioRouter`.
+2. The host constructs shared services. Phase 2 injects the Windows Core Audio `AudioService`. Phase 3 injects the Windows `ProcessAudioRouter`.
 3. The host registers `AudioSwitcherModule` and `YoutubePlayerModule` with `ModuleManager`.
 4. `ModuleManager::init_all` initializes each module inside `catch_unwind`. A failed or panicking module is recorded and the remaining modules still start.
 5. The frontend calls `get_module_catalog` on startup and builds:
@@ -35,10 +35,10 @@ Rules:
 6. Frontend views are looked up in `ModuleRegistry` by module id and wrapped in a React `ErrorBoundary`.
 
 ```
-UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherController
+UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherController / YoutubePlayerController
                                       |
                                       +--> audio-switcher --> AudioService
-                                      +--> youtube-player --> ProcessAudioRouter
+                                      +--> youtube-player --> AudioService + ProcessAudioRouter
 ```
 
 ## Settings persistence
@@ -52,9 +52,11 @@ The database path is `app_data_dir()/settings.db`. With identifier `WindowsUtils
 
 Audio switcher settings (`deviceA`, `deviceB`, `fallbackDevice`, `globalShortcut`, `shortcutEnabled`) live in the `audio-switcher` module namespace.
 
+YouTube player settings (`rememberedOutputDevice`, `volume`) live in the `youtube-player` module namespace.
+
 ## Event bus and logging
 
-`EventBus` is a cloneable `tokio::sync::broadcast` channel of typed `HubEvent` values (`SettingsChanged`, `ThemeChanged`, module lifecycle events, and audio device/switcher changes). Logging uses `tracing` + `tracing-subscriber` and honors `RUST_LOG`.
+`EventBus` is a cloneable `tokio::sync::broadcast` channel of typed `HubEvent` values (`SettingsChanged`, `ThemeChanged`, module lifecycle events, audio device/switcher changes, and YouTube player changes). Logging uses `tracing` + `tracing-subscriber` and honors `RUST_LOG`.
 
 ## Windows Core Audio design (Phase 2)
 
@@ -75,16 +77,55 @@ The audio switcher keeps Device A, Device B, a fallback device, and a global sho
 
 If a preferred device disappears, the controller attempts the fallback when it is available and otherwise reports a clear error. The UI and tray refresh from `audio-switcher://changed` events instead of polling.
 
-## Planned YouTube independent routing design (Phase 3)
+## YouTube independent routing design (Phase 3)
 
 YouTube playback must not change the system-wide default device.
 
-- Parse and validate the URL with `youtube-service`
-- Host playback in an isolated WebView2 process so the player has its own audio session
-- Route that process tree with `IAudioPolicyConfigFactory` (the per-application output API used by Windows "App volume and device preferences")
-- Persist the remembered output device and volume in the module settings namespace
+### Playback
 
-Phase 1 only validates URLs and stores those settings.
+The React view loads YouTube's official IFrame Player API (`https://www.youtube.com/iframe_api`) and hosts a standard embed. The hub never downloads media, extracts streams, bypasses DRM, or circumvents ads. Custom Fluent controls call the documented IFrame methods (`playVideo`, `pauseVideo`, `seekTo`, `setVolume`, `mute`).
+
+### Per-process routing
+
+Windows Settings → App volume and device preferences stores a per-application playback endpoint through the undocumented WinRT class `Windows.Media.Internal.AudioPolicyConfig`. The hub activates that factory with `RoGetActivationFactory` and probes these IIDs:
+
+| IID | Builds |
+| --- | --- |
+| `{ab3d4648-e242-459f-b02f-541c70306324}` | Windows 10 21H2 / Windows 11 21H2 and later |
+| `{2a59116d-6c4f-45e0-a74f-707e3fef9258}` | Windows 10 1803 through 21H1 |
+| `{32aa8e18-6496-4e24-9f94-b800e7eccc45}` | Windows 10 1709-era interface reported by some builds |
+
+The implementation first asks `IInspectable::GetIids` for the factory's last IID, then falls back to the table above. That probe is required because Microsoft changed the IID without a public contract, and because Windows Server builds do not line up cleanly with consumer build numbers.
+
+`SetPersistedDefaultAudioEndpoint` / `GetPersistedDefaultAudioEndpoint` live at vtable slots 25 and 26 after `IUnknown`, `IInspectable`, and 19 unused methods. The hub sets `eMultimedia`, `eConsole`, and `eCommunications` for `eRender`. Device ids from `IMMDevice::GetId` are packed as:
+
+```
+\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{guid}#{e6327cad-dcec-4949-ae8a-991e976a79d2}
+```
+
+Clearing a route passes a null device HSTRING so the process follows the Windows default again. None of these calls use `IPolicyConfig::SetDefaultEndpoint`.
+
+### WebView2 audio attribution
+
+WebView2 uses the Edge/Chromium process model. Audio is rendered by `msedgewebview2.exe`, typically the utility subprocess whose command line contains `--type=utility --utility-sub-type=audio.mojom.AudioService`. Helpers that share a user-data folder share one Audio service. The volume mixer therefore labels the session "Microsoft Edge WebView2" rather than "Windows Utils".
+
+The router does **not** target every `msedgewebview2.exe` on the machine. It:
+
+1. Walks descendants of the current host process
+2. Collects WebView2 helpers in that tree
+3. Adds Core Audio session PIDs that belong to the same tree, scanning every active render endpoint so a session that already moved off the default device is still found
+
+That keeps the player's persisted endpoint independent of the Windows default and avoids binding unrelated apps. A remaining Windows limitation is that persisted app routing is keyed by process identity; shutdown therefore clears the player's overrides so a leftover `msedgewebview2.exe` policy cannot linger after the hub exits.
+
+The main Tauri window hosts both the hub UI and the YouTube embed, so they share one WebView2 process group. The hub UI itself plays no audio, so routing that group only affects the player. A second user-data folder would isolate a dedicated player environment, at the cost of a second browser process group and a more complex window layout.
+
+### Restore, fallback, and lifetime
+
+- On startup the controller restores `rememberedOutputDevice` when that endpoint is still active.
+- If the remembered device is missing, playback falls back to the current Windows default and the UI shows a non-blocking banner. The remembered id is kept so a later reconnect can restore it.
+- `AudioService` device-change events re-evaluate the binding. Changing the Windows default device does not rewrite the player's persisted endpoint.
+- A short background refresh re-applies the binding when WebView2 starts its Audio service after the first play command.
+- Exit clears every routed PID.
 
 ## Planned GitHub Releases updater (Phase 4)
 
@@ -105,8 +146,38 @@ The About and Dashboard views already reserve an update area. Phase 4 will:
 | `get_theme` / `set_theme` | Theme preference |
 | `get_module_settings` / `set_module_settings` | Per-module JSON settings |
 | `health` / `diagnostics` | Hub status for Dashboard and About |
-| `validate_youtube_url` | Phase 1 URL validation without playback |
+| `validate_youtube_url` | Parse and validate a YouTube URL |
 | `list_audio_devices` | Active playback devices |
 | `get_audio_switcher_state` | Current output, A/B/fallback slots, shortcut status |
 | `toggle_audio_output` | Device A / Device B / fallback toggle |
 | `select_audio_device` | Manual selection of any active playback device |
+| `get_youtube_player_state` | Player devices, bound output, volume, fallback notice |
+| `select_youtube_output_device` | Bind the player to a playback device without changing the Windows default |
+| `set_youtube_volume` | Persist player volume |
+| `refresh_youtube_audio_routing` | Re-discover WebView2 audio PIDs and re-apply the binding |
+| `clear_youtube_fallback_notice` | Dismiss the disconnect fallback banner |
+
+## Phase 3 verification
+
+Automated on Windows:
+
+- `IAudioPolicyConfigFactory` activation and IID probe
+- `SetPersistedDefaultAudioEndpoint` / `GetPersistedDefaultAudioEndpoint` round-trip for the test process, with cleanup
+- Confirmation that the round-trip does not change `GetDefaultAudioEndpoint`
+- Unit tests for URL parsing, remembered-device restore, disconnect fallback, reconnect restore, and mock router state transitions
+
+Verified on this Windows Server 2022 build 20348 VM:
+
+- The factory activated with downlevel IID `{2a59116d-6c4f-45e0-a74f-707e3fef9258}`, which is why the router probes IIDs instead of trusting the build number
+- After starting Windows Audio and installing a virtual cable endpoint, the Set/Get round-trip succeeded and left the default device unchanged
+- The running hub used user-data folder `%LOCALAPPDATA%\WindowsUtils\EBWebView`
+- After official IFrame playback started, Core Audio attributed the session to `msedgewebview2.exe` with `--utility-sub-type=audio.mojom.AudioService`
+- The host, WebView2 browser process, and Audio service PID all received the persisted endpoint; a renderer PID did not
+- WebView2 Tracking Prevention blocked YouTube storage and caused `/youtubei/v1/player` 403s until `TrackingPrevention` was added to the existing disabled-feature browser args
+
+Spot-check with two physical outputs (headphones + speakers):
+
+- Play a video, bind the player to headphones, and confirm the rest of Windows still uses speakers
+- Change the Windows default with Audio Switcher and confirm the player stays on headphones
+- Unplug the player device and confirm the fallback banner plus default-device playback
+- Restart the hub and confirm the remembered output is restored

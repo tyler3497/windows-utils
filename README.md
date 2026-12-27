@@ -2,7 +2,7 @@
 
 A modern, lightweight, modular Windows 10/11 desktop utility hub built with **Rust**, **Tauri 2**, **React**, **TypeScript**, and **Tailwind CSS**.
 
-Phase 2 adds real Windows playback-device switching: Core Audio enumeration, `IPolicyConfig` default-device changes, event-driven refresh, a global shortcut, and a system tray menu.
+Phase 3 adds an official YouTube IFrame player whose audio can be routed to a chosen Windows output without changing the system default device.
 
 ## Architecture
 
@@ -15,8 +15,8 @@ windows-utils/
     module-api/             UtilityModule trait and ModuleManager
     audio-service/          AudioService trait, mock, and Windows Core Audio backend
     audio-switcher/         Module 1: audio device switcher
-    youtube-service/        YouTube URL parsing + ProcessAudioRouter mock
-    youtube-player/         Module 2: YouTube player
+    youtube-service/        YouTube URL parsing + ProcessAudioRouter mock and Windows backend
+    youtube-player/         Module 2: YouTube player with independent output routing
   docs/
     ARCHITECTURE.md
     TODO.md
@@ -63,21 +63,19 @@ npm run build
 npm run tauri build
 ```
 
-## Phase 2 scope
+## Phase 3 scope
 
 Included:
 
-- Windows Core Audio enumeration and default-device detection
-- Default playback switching through `IPolicyConfig`
-- Event-driven device monitoring with `IMMNotificationClient`
-- Device A / Device B toggle, fallback, and manual selection
-- Persistent audio switcher settings and a live global shortcut
-- System tray actions plus minimize-to-tray / start-minimized behavior
-- Fluent Audio Switcher UI and Dashboard quick switch
+- Official YouTube IFrame Player API embed with Fluent transport controls
+- Per-process output routing through `IAudioPolicyConfigFactory`
+- Remembered player output and volume restored from SQLite
+- Disconnect fallback to the Windows default, with a UI banner
+- Player output selector that labels the bound device separately from the Windows default
+- YouTube Player settings in the centralized Settings view
 
 Scheduled later:
 
-- Phase 3: YouTube playback with independent process audio routing
 - Phase 4: GitHub Releases updater
 - Phase 5: startup registration, packaging, and polish
 

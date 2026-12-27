@@ -12,7 +12,9 @@ import {
   type HealthStatus,
   type ModuleCatalog,
   type ModuleInfo,
+  DEFAULT_YOUTUBE_PLAYER_SETTINGS,
   type ThemePreference,
+  type YoutubePlayerState,
   type YoutubeUrl,
 } from "../types";
 
@@ -111,6 +113,9 @@ let memorySettings: AppSettings = { ...DEFAULT_SETTINGS, updates: { ...DEFAULT_S
 const memoryModuleSettings: Record<string, Record<string, unknown>> = {};
 let previewDevices: AudioDevice[] = PREVIEW_DEVICES.map((device) => ({ ...device }));
 const previewListeners = new Set<(state: AudioSwitcherState) => void>();
+const previewYoutubeListeners = new Set<(state: YoutubePlayerState) => void>();
+let previewYoutubeBoundId: string | null = "preview-speakers";
+let previewYoutubeNotice: string | null = null;
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -165,6 +170,13 @@ export async function setModuleSettings(
     memoryModuleSettings[moduleId] = settings;
     if (moduleId === "audio-switcher") {
       emitPreviewState();
+    }
+    if (moduleId === "youtube-player") {
+      const remembered = (settings.rememberedOutputDevice as string | null) ?? null;
+      if (remembered) {
+        previewYoutubeBoundId = remembered;
+      }
+      emitPreviewYoutubeState();
     }
     return settings;
   }
@@ -245,6 +257,74 @@ export async function selectAudioDevice(deviceId: string): Promise<AudioSwitcher
     return previewSelect(deviceId);
   }
   return call<AudioSwitcherState>("select_audio_device", { deviceId });
+}
+
+export async function getYoutubePlayerState(): Promise<YoutubePlayerState> {
+  if (!isTauriRuntime()) {
+    return previewYoutubeState();
+  }
+  return call<YoutubePlayerState>("get_youtube_player_state");
+}
+
+export async function selectYoutubeOutputDevice(deviceId: string): Promise<YoutubePlayerState> {
+  if (!isTauriRuntime()) {
+    const target = previewDevices.find((device) => device.id === deviceId && device.isAvailable);
+    if (!target) {
+      throw new Error(`Playback device '${deviceId}' is not connected.`);
+    }
+    previewYoutubeBoundId = deviceId;
+    previewYoutubeNotice = null;
+    memoryModuleSettings["youtube-player"] = {
+      ...(memoryModuleSettings["youtube-player"] ?? defaultsFor("youtube-player")),
+      rememberedOutputDevice: deviceId,
+    };
+    const state = previewYoutubeState();
+    emitPreviewYoutubeState(state);
+    return state;
+  }
+  return call<YoutubePlayerState>("select_youtube_output_device", { deviceId });
+}
+
+export async function setYoutubeVolume(volume: number): Promise<YoutubePlayerState> {
+  if (!isTauriRuntime()) {
+    memoryModuleSettings["youtube-player"] = {
+      ...(memoryModuleSettings["youtube-player"] ?? defaultsFor("youtube-player")),
+      volume,
+    };
+    const state = previewYoutubeState();
+    emitPreviewYoutubeState(state);
+    return state;
+  }
+  return call<YoutubePlayerState>("set_youtube_volume", { volume });
+}
+
+export async function refreshYoutubeAudioRouting(): Promise<YoutubePlayerState> {
+  if (!isTauriRuntime()) {
+    return previewYoutubeState();
+  }
+  return call<YoutubePlayerState>("refresh_youtube_audio_routing");
+}
+
+export async function clearYoutubeFallbackNotice(): Promise<YoutubePlayerState> {
+  if (!isTauriRuntime()) {
+    previewYoutubeNotice = null;
+    return previewYoutubeState();
+  }
+  return call<YoutubePlayerState>("clear_youtube_fallback_notice");
+}
+
+export async function subscribeYoutubePlayer(
+  onChange: (state: YoutubePlayerState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewYoutubeListeners.add(onChange);
+    return () => {
+      previewYoutubeListeners.delete(onChange);
+    };
+  }
+  return listen<YoutubePlayerState>("youtube-player://changed", (event) => {
+    onChange(event.payload);
+  });
 }
 
 export async function subscribeAudioSwitcher(
@@ -332,6 +412,44 @@ function previewSelect(deviceId: string): AudioSwitcherState {
 
 function emitPreviewState(state: AudioSwitcherState = previewState()) {
   for (const listener of previewListeners) {
+    listener(state);
+  }
+}
+
+function previewYoutubeSettings() {
+  const stored = memoryModuleSettings["youtube-player"] ?? defaultsFor("youtube-player");
+  return {
+    rememberedOutputDevice:
+      (stored.rememberedOutputDevice as string | null) ??
+      DEFAULT_YOUTUBE_PLAYER_SETTINGS.rememberedOutputDevice,
+    volume: (stored.volume as number | undefined) ?? DEFAULT_YOUTUBE_PLAYER_SETTINGS.volume,
+  };
+}
+
+function previewYoutubeState(): YoutubePlayerState {
+  const settings = previewYoutubeSettings();
+  const devices = previewDevices.filter((device) => device.isAvailable);
+  const defaultDevice = devices.find((device) => device.isDefault) ?? null;
+  const boundDevice = devices.find((device) => device.id === previewYoutubeBoundId) ?? defaultDevice;
+  const rememberedAvailable = settings.rememberedOutputDevice
+    ? devices.some((device) => device.id === settings.rememberedOutputDevice)
+    : false;
+  return {
+    devices,
+    defaultDevice,
+    boundDevice,
+    rememberedDeviceId: settings.rememberedOutputDevice,
+    rememberedDeviceAvailable: rememberedAvailable,
+    volume: settings.volume,
+    routedPids: [],
+    fallbackNotice: previewYoutubeNotice,
+    lastError: null,
+    settings,
+  };
+}
+
+function emitPreviewYoutubeState(state: YoutubePlayerState = previewYoutubeState()) {
+  for (const listener of previewYoutubeListeners) {
     listener(state);
   }
 }
