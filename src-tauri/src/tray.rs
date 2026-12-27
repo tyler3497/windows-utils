@@ -49,6 +49,12 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+pub fn remove_tray(app: &AppHandle) {
+    if app.remove_tray_by_id(TRAY_ID).is_none() {
+        warn!("tray icon was already removed or never created");
+    }
+}
+
 pub fn refresh_tray(app: &AppHandle) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;

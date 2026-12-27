@@ -56,6 +56,7 @@ pub fn update_settings(
     state: State<AppState>,
     settings: AppSettings,
 ) -> CommandResult<AppSettings> {
+    let settings = settings.sanitized();
     state.db.save_app_settings(&settings)?;
     state.event_bus.publish(HubEvent::SettingsChanged);
     state.event_bus.publish(HubEvent::ThemeChanged {
@@ -63,6 +64,30 @@ pub fn update_settings(
     });
     apply_window_preferences(&app, &settings);
     apply_autostart(&app, settings.launch_at_startup);
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn toggle_favorite_module(
+    state: State<AppState>,
+    module_id: String,
+) -> CommandResult<AppSettings> {
+    let mut settings = state.db.load_app_settings()?;
+    settings.toggle_favorite(&module_id);
+    state.db.save_app_settings(&settings)?;
+    state.event_bus.publish(HubEvent::SettingsChanged);
+    Ok(settings)
+}
+
+#[tauri::command]
+pub fn record_recent_module(
+    state: State<AppState>,
+    module_id: String,
+) -> CommandResult<AppSettings> {
+    let mut settings = state.db.load_app_settings()?;
+    settings.record_recent(&module_id);
+    state.db.save_app_settings(&settings)?;
+    state.event_bus.publish(HubEvent::SettingsChanged);
     Ok(settings)
 }
 

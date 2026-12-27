@@ -26,6 +26,9 @@ pub trait AudioService: Send + Sync {
     fn default_playback_device(&self) -> AudioResult<AudioDevice>;
     fn set_default_playback_device(&self, device_id: &DeviceId) -> AudioResult<()>;
     fn subscribe_changes(&self) -> broadcast::Receiver<AudioEvent>;
+
+    /// Release OS callbacks and background threads. Safe to call more than once.
+    fn shutdown(&self) {}
 }
 
 /// Construct the platform audio backend.

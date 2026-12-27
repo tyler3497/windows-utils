@@ -102,6 +102,13 @@ impl Database {
         Ok(())
     }
 
+    /// Checkpoint the WAL so shutdown does not leave settings only in `-wal`.
+    pub fn flush(&self) -> CoreResult<()> {
+        let conn = self.conn.lock();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        Ok(())
+    }
+
     fn migrate(&self) -> CoreResult<()> {
         let conn = self.conn.lock();
         conn.execute_batch(
@@ -308,7 +315,11 @@ mod tests {
             settings.updates.check_on_startup = false;
             settings.updates.auto_download = true;
             settings.updates.channel = UpdateChannel::Preview;
+            settings.toggle_favorite("audio-switcher");
+            settings.record_recent("youtube-player");
+            settings.record_recent("audio-switcher");
             db.save_app_settings(&settings).unwrap();
+            db.flush().unwrap();
         }
 
         let db = Database::open(&path).unwrap();
@@ -320,6 +331,32 @@ mod tests {
         assert!(!loaded.updates.check_on_startup);
         assert!(loaded.updates.auto_download);
         assert_eq!(loaded.updates.channel, UpdateChannel::Preview);
+        assert_eq!(loaded.favorite_modules, vec!["audio-switcher".to_string()]);
+        assert_eq!(
+            loaded.recent_modules,
+            vec!["audio-switcher".to_string(), "youtube-player".to_string()]
+        );
+    }
+
+    #[test]
+    fn favorite_and_recent_modules_are_sanitized() {
+        let settings = AppSettings {
+            favorite_modules: vec![
+                " audio-switcher ".into(),
+                "audio-switcher".into(),
+                "".into(),
+                "youtube-player".into(),
+            ],
+            recent_modules: (0..12).map(|index| format!("module-{index}")).collect(),
+            ..AppSettings::default()
+        };
+        let sanitized = settings.sanitized();
+        assert_eq!(
+            sanitized.favorite_modules,
+            vec!["audio-switcher".to_string(), "youtube-player".to_string()]
+        );
+        assert_eq!(sanitized.recent_modules.len(), 8);
+        assert_eq!(sanitized.recent_modules[0], "module-0");
     }
 
     #[test]

@@ -270,6 +270,10 @@ mod tests {
         controller.select_output_device("mock-headset").unwrap();
         assert!(!router.snapshot().is_empty());
         controller.shutdown().unwrap();
+        assert!(controller.is_shutdown());
         assert!(router.snapshot().is_empty());
+        controller
+            .refresh_process_bindings()
+            .expect("refresh after shutdown should be a no-op snapshot");
     }
 }

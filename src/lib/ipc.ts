@@ -111,7 +111,12 @@ const PREVIEW_DEVICES: AudioDevice[] = [
   { id: "preview-hdmi", name: "Preview HDMI", isDefault: false, isAvailable: true },
 ];
 
-let memorySettings: AppSettings = { ...DEFAULT_SETTINGS, updates: { ...DEFAULT_SETTINGS.updates } };
+let memorySettings: AppSettings = {
+  ...DEFAULT_SETTINGS,
+  updates: { ...DEFAULT_SETTINGS.updates },
+  favoriteModules: [],
+  recentModules: [],
+};
 const memoryModuleSettings: Record<string, Record<string, unknown>> = {};
 let previewDevices: AudioDevice[] = PREVIEW_DEVICES.map((device) => ({ ...device }));
 const previewListeners = new Set<(state: AudioSwitcherState) => void>();
@@ -134,19 +139,56 @@ export async function getModuleCatalog(): Promise<ModuleCatalog> {
   return call<ModuleCatalog>("get_module_catalog");
 }
 
+function normalizeSettings(settings: AppSettings): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    updates: { ...DEFAULT_SETTINGS.updates, ...settings.updates },
+    favoriteModules: settings.favoriteModules ?? [],
+    recentModules: settings.recentModules ?? [],
+  };
+}
+
 export async function getSettings(): Promise<AppSettings> {
   if (!isTauriRuntime()) {
-    return memorySettings;
+    return normalizeSettings(memorySettings);
   }
-  return call<AppSettings>("get_settings");
+  return normalizeSettings(await call<AppSettings>("get_settings"));
 }
 
 export async function updateSettings(settings: AppSettings): Promise<AppSettings> {
   if (!isTauriRuntime()) {
-    memorySettings = settings;
+    memorySettings = {
+      ...settings,
+      favoriteModules: [...settings.favoriteModules],
+      recentModules: [...settings.recentModules],
+    };
     return memorySettings;
   }
   return call<AppSettings>("update_settings", { settings });
+}
+
+export async function toggleFavoriteModule(moduleId: string): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    const favorites = memorySettings.favoriteModules.includes(moduleId)
+      ? memorySettings.favoriteModules.filter((id) => id !== moduleId)
+      : [...memorySettings.favoriteModules, moduleId];
+    memorySettings = { ...memorySettings, favoriteModules: favorites };
+    return memorySettings;
+  }
+  return call<AppSettings>("toggle_favorite_module", { moduleId });
+}
+
+export async function recordRecentModule(moduleId: string): Promise<AppSettings> {
+  if (!isTauriRuntime()) {
+    const recentModules = [
+      moduleId,
+      ...memorySettings.recentModules.filter((id) => id !== moduleId),
+    ].slice(0, 8);
+    memorySettings = { ...memorySettings, recentModules };
+    return memorySettings;
+  }
+  return call<AppSettings>("record_recent_module", { moduleId });
 }
 
 export async function setTheme(theme: ThemePreference): Promise<ThemePreference> {

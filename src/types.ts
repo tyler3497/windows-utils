@@ -17,6 +17,8 @@ export interface AppSettings {
   minimizeToTray: boolean;
   startMinimized: boolean;
   updates: UpdatePreferences;
+  favoriteModules: string[];
+  recentModules: string[];
 }
 
 export interface ModuleInfo {
@@ -157,7 +159,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoDownload: false,
     channel: "stable",
   },
+  favoriteModules: [],
+  recentModules: [],
 };
+
+export const MAX_RECENT_MODULES = 8;
 
 export const DEFAULT_AUDIO_SWITCHER_SETTINGS: AudioSwitcherSettings = {
   deviceA: null,

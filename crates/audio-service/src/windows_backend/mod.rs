@@ -56,15 +56,15 @@ impl WindowsAudioService {
     }
 }
 
-impl Default for WindowsAudioService {
-    fn default() -> Self {
-        Self::new().expect("Windows Core Audio backend")
+impl Drop for WindowsAudioService {
+    fn drop(&mut self) {
+        self.stop_monitor();
     }
 }
 
-impl Drop for WindowsAudioService {
-    fn drop(&mut self) {
-        if let Some(monitor) = self.monitor.lock().take() {
+impl WindowsAudioService {
+    fn stop_monitor(&self) {
+        if let Some(mut monitor) = self.monitor.lock().take() {
             monitor.shutdown();
         }
     }
@@ -118,6 +118,10 @@ impl AudioService for WindowsAudioService {
 
     fn subscribe_changes(&self) -> broadcast::Receiver<AudioEvent> {
         self.events.subscribe()
+    }
+
+    fn shutdown(&self) {
+        self.stop_monitor();
     }
 }
 

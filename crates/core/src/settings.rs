@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension};
+use tracing::warn;
 
 use crate::error::{CoreError, CoreResult};
 use crate::types::{AppSettings, ThemePreference, UpdateChannel, UpdatePreferences};
@@ -10,6 +11,8 @@ const KEY_START_MINIMIZED: &str = "startMinimized";
 const KEY_UPDATE_CHECK_ON_STARTUP: &str = "updates.checkOnStartup";
 const KEY_UPDATE_AUTO_DOWNLOAD: &str = "updates.autoDownload";
 const KEY_UPDATE_CHANNEL: &str = "updates.channel";
+const KEY_FAVORITE_MODULES: &str = "favoriteModules";
+const KEY_RECENT_MODULES: &str = "recentModules";
 
 /// Load and save the centralized [`AppSettings`] model.
 pub struct AppSettingsStore;
@@ -32,7 +35,10 @@ impl AppSettingsStore {
                     .unwrap_or(defaults.updates.auto_download),
                 channel: read_channel(conn)?.unwrap_or(defaults.updates.channel),
             },
-        })
+            favorite_modules: read_string_list(conn, KEY_FAVORITE_MODULES)?,
+            recent_modules: read_string_list(conn, KEY_RECENT_MODULES)?,
+        }
+        .sanitized())
     }
 
     pub fn save(conn: &Connection, settings: &AppSettings) -> CoreResult<()> {
@@ -63,6 +69,17 @@ impl AppSettingsStore {
             bool_str(settings.updates.auto_download),
         )?;
         write_value(conn, KEY_UPDATE_CHANNEL, settings.updates.channel.as_str())?;
+        let sanitized = settings.clone().sanitized();
+        write_value(
+            conn,
+            KEY_FAVORITE_MODULES,
+            &serde_json::to_string(&sanitized.favorite_modules)?,
+        )?;
+        write_value(
+            conn,
+            KEY_RECENT_MODULES,
+            &serde_json::to_string(&sanitized.recent_modules)?,
+        )?;
         Ok(())
     }
 }
@@ -123,5 +140,18 @@ fn read_channel(conn: &Connection) -> CoreResult<Option<UpdateChannel>> {
             .map(Some)
             .ok_or_else(|| CoreError::InvalidSetting(format!("unknown update channel: {value}"))),
         None => Ok(None),
+    }
+}
+
+fn read_string_list(conn: &Connection, key: &str) -> CoreResult<Vec<String>> {
+    match read_raw(conn, key)? {
+        Some(value) => match serde_json::from_str::<Vec<String>>(&value) {
+            Ok(list) => Ok(list),
+            Err(err) => {
+                warn!(key, error = %err, "skipping corrupt module id list");
+                Ok(Vec::new())
+            }
+        },
+        None => Ok(Vec::new()),
     }
 }

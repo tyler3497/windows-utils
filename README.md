@@ -2,7 +2,18 @@
 
 A modern, lightweight, modular Windows 10/11 desktop utility hub built with **Rust**, **Tauri 2**, **React**, **TypeScript**, and **Tailwind CSS**.
 
-Phase 4 adds GitHub Actions CI, signed GitHub Releases, and an in-app updater that reads `latest.json` from this repository.
+The hub ships two isolated modules today: an audio output switcher and a YouTube player that can use a different playback device from the rest of Windows. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
+
+## Features
+
+- Fluent-inspired shell with Dashboard, Settings, About, and per-module views
+- Light, dark, and system themes persisted in SQLite
+- Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
+- Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
+- YouTube Player: official IFrame playback with independent per-process output routing
+- System tray, minimize-to-tray, start minimized, and launch at Windows startup
+- Signed GitHub Releases updater with stable and preview channels
+- Module isolation: a failed backend module or frontend view does not take down the rest of the hub
 
 ## Architecture
 
@@ -19,6 +30,7 @@ windows-utils/
     youtube-player/         Module 2: YouTube player with independent output routing
   docs/
     ARCHITECTURE.md
+    ADDING_A_MODULE.md
     RELEASING.md
     TODO.md
   .github/workflows/
@@ -30,7 +42,7 @@ Modules depend only on `module-api` and shared service traits. They never depend
 
 Settings live in the OS app data directory (`%APPDATA%\WindowsUtils\settings.db` when the Tauri identifier is `WindowsUtils`) so application updates never overwrite user data.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for workspace boundaries, registration flow, and the Windows audio design.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for workspace boundaries, registration flow, shutdown, and the Windows audio design. To add another utility, follow [docs/ADDING_A_MODULE.md](docs/ADDING_A_MODULE.md).
 
 ## Prerequisites
 
@@ -78,19 +90,13 @@ Pushing a semver tag such as `v0.1.0` runs `.github/workflows/release.yml`, whic
 
 The first signed release also needs a generated updater keypair. Until that public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY` in `src-tauri/tauri.conf.json`, the app compiles and **Check for updates** reports that signing setup is still pending.
 
-## Phase 4 scope
+## Documentation
 
-Included:
+| Document | Purpose |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Workspace layout, module isolation, audio routing, updater, IPC |
+| [docs/ADDING_A_MODULE.md](docs/ADDING_A_MODULE.md) | Add a Rust + React module so it appears in navigation, Dashboard, and Settings |
+| [docs/RELEASING.md](docs/RELEASING.md) | Signing keys, `v0.1.0` tag, and in-app update verification |
+| [docs/TODO.md](docs/TODO.md) | Phased checklist and remaining on-device checks |
 
-- GitHub Actions CI with npm and Cargo caching
-- Tagged release workflow for signed Windows installers and updater JSON
-- Tauri updater, process relaunch, and Windows startup registration
-- Dashboard, About, and Settings wired to real update status
-- Fluent update banner with release notes, download progress, and Install & Restart
-- Calm handling when the machine is offline or no release has been published yet
-
-Scheduled later:
-
-- Phase 5: installer polish, accessibility, diagnostics, and additional modules
-
-See [docs/TODO.md](docs/TODO.md) for the phased checklist and remaining physical-device checks. Release steps are in [docs/RELEASING.md](docs/RELEASING.md).
+See [docs/TODO.md](docs/TODO.md) for the remaining physical-device checks and the `v0.1.0` release checklist. Release steps are in [docs/RELEASING.md](docs/RELEASING.md).

@@ -30,9 +30,9 @@ Rules:
 4. `ModuleManager::init_all` initializes each module inside `catch_unwind`. A failed or panicking module is recorded and the remaining modules still start.
 5. The frontend calls `get_module_catalog` on startup and builds:
    - left-rail module items
-   - dashboard cards
+   - dashboard cards, favorites, and recently used modules
    - per-module Settings sections from each module's schema
-6. Frontend views are looked up in `ModuleRegistry` by module id and wrapped in a React `ErrorBoundary`.
+6. Frontend views are looked up in `ModuleRegistry` by module id and wrapped in a React `ErrorBoundary`. Dashboard, Settings, and About are isolated the same way so a view crash cannot take down the shell.
 
 ```
 UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherController / YoutubePlayerController
@@ -45,7 +45,7 @@ UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherC
 
 `crates/core` stores:
 
-- App settings: theme (`light` \| `dark` \| `system`), launch at startup, minimize to tray, start minimized, update preferences
+- App settings: theme (`light` \| `dark` \| `system`), launch at startup, minimize to tray, start minimized, update preferences, favorite module ids, and recently opened module ids
 - Per-module settings: generic JSON key-value rows namespaced by module id
 
 The database path is `app_data_dir()/settings.db`. With identifier `WindowsUtils`, Tauri resolves this to `%APPDATA%\WindowsUtils\settings.db` on Windows. Schema changes go through versioned migrations recorded in `schema_migrations`.
@@ -53,6 +53,8 @@ The database path is `app_data_dir()/settings.db`. With identifier `WindowsUtils
 Audio switcher settings (`deviceA`, `deviceB`, `fallbackDevice`, `globalShortcut`, `shortcutEnabled`) live in the `audio-switcher` module namespace.
 
 YouTube player settings (`rememberedOutputDevice`, `volume`) live in the `youtube-player` module namespace.
+
+Favorite and recent module lists are sanitized on load and save: empty ids and duplicates are dropped, and the recent list is capped at eight entries.
 
 ## Event bus and logging
 
@@ -146,6 +148,8 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `get_module_catalog` | Registered modules plus settings schemas |
 | `list_modules` | Registered module list |
 | `get_settings` / `update_settings` | Centralized app settings |
+| `toggle_favorite_module` | Add or remove a Dashboard / nav favorite |
+| `record_recent_module` | Push a module id onto the recently used list |
 | `get_theme` / `set_theme` | Theme preference |
 | `get_module_settings` / `set_module_settings` | Per-module JSON settings |
 | `health` / `diagnostics` | Hub status for Dashboard and About |
@@ -162,6 +166,20 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |
+
+## Isolation, shutdown, and UI lifetime
+
+Backend module init and shutdown run inside `catch_unwind`. IPC commands return structured errors instead of panicking. The frontend wraps Dashboard, Settings, About, and every module view in `ErrorBoundary`.
+
+On process exit the host:
+
+1. Clears YouTube per-process audio routing and stops the binding refresh loop
+2. Unregisters the Core Audio `IMMNotificationClient` and joins the monitor thread
+3. Shuts down initialized modules
+4. Checkpoints the SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`)
+5. Unregisters global shortcuts and removes the tray icon
+
+React views subscribe through `subscribeSafely`, which unregisters Tauri listeners even if unmount happens before `listen()` resolves. The YouTube seek timer runs only while playback is active.
 
 ## Phase 3 verification
 

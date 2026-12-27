@@ -10,10 +10,13 @@ import {
   getSettings,
   getUpdateStatus,
   installUpdate,
+  recordRecentModule,
   subscribeUpdateProgress,
   subscribeUpdateStatus,
+  toggleFavoriteModule,
   updateSettings,
 } from "./lib/ipc";
+import { subscribeSafely } from "./lib/subscribe";
 import { applyTheme, subscribeSystemTheme } from "./lib/theme";
 import { getModuleView } from "./modules/registry";
 import type {
@@ -52,7 +55,13 @@ export default function App() {
         getDiagnostics(),
       ]);
       setCatalog(nextCatalog);
-      setSettings(nextSettings);
+      setSettings({
+        ...DEFAULT_SETTINGS,
+        ...nextSettings,
+        updates: { ...DEFAULT_SETTINGS.updates, ...nextSettings.updates },
+        favoriteModules: nextSettings.favoriteModules ?? [],
+        recentModules: nextSettings.recentModules ?? [],
+      });
       setHealth(nextHealth);
       setDiagnostics(nextDiagnostics);
       applyTheme(nextSettings.theme);
@@ -93,6 +102,24 @@ export default function App() {
     }
   }, []);
 
+  const navigate = useCallback((next: AppRoute) => {
+    setRoute(next);
+    if (next.startsWith("module:")) {
+      const moduleId = next.slice("module:".length);
+      void recordRecentModule(moduleId)
+        .then(setSettings)
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const toggleFavorite = useCallback(async (moduleId: string) => {
+    try {
+      setSettings(await toggleFavoriteModule(moduleId));
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -106,17 +133,13 @@ export default function App() {
   }, [settings.theme]);
 
   useEffect(() => {
-    let unlistenStatus: (() => void) | undefined;
-    let unlistenProgress: (() => void) | undefined;
-    void subscribeUpdateStatus((status) => {
+    const unlistenStatus = subscribeSafely(subscribeUpdateStatus, (status) => {
       setUpdateStatus(status);
       if (status.status === "updateAvailable") {
         setBannerDismissed(false);
       }
-    }).then((fn) => {
-      unlistenStatus = fn;
     });
-    void subscribeUpdateProgress((progress) => {
+    const unlistenProgress = subscribeSafely(subscribeUpdateProgress, (progress) => {
       setUpdateProgress(progress);
       if (progress.phase === "error") {
         setInstallingUpdate(false);
@@ -124,21 +147,23 @@ export default function App() {
       if (progress.phase === "started" || progress.phase === "downloading") {
         setInstallingUpdate(true);
       }
-    }).then((fn) => {
-      unlistenProgress = fn;
     });
     return () => {
-      unlistenStatus?.();
-      unlistenProgress?.();
+      unlistenStatus();
+      unlistenProgress();
     };
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     void getUpdateStatus().then((status) => {
-      if (status) {
+      if (!cancelled && status) {
         setUpdateStatus(status);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const moduleId = route.startsWith("module:") ? route.slice("module:".length) : null;
@@ -170,13 +195,21 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <NavRail route={route} modules={catalog.modules} onNavigate={setRoute} />
-      <main className="main-pane">
+      <a className="skip-link" href="#main-content">
+        Skip to content
+      </a>
+      <NavRail
+        route={route}
+        modules={catalog.modules}
+        favoriteIds={settings.favoriteModules}
+        onNavigate={navigate}
+      />
+      <main className="main-pane" id="main-content" tabIndex={-1}>
         {loadError ? (
-          <div className="error-panel">
+          <div className="error-panel" role="alert">
             <h2>Unable to load the hub</h2>
             <p>{loadError}</p>
-            <button className="btn" type="button" onClick={() => void refresh()}>
+            <button className="btn primary" type="button" onClick={() => void refresh()}>
               Retry
             </button>
           </div>
@@ -193,40 +226,51 @@ export default function App() {
         ) : null}
 
         {route === "dashboard" ? (
-          <Dashboard
-            modules={catalog.modules}
-            health={health}
-            updateStatus={updateStatus}
-            checkingUpdates={checkingUpdates}
-            onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
-            onOpenModule={(id) => setRoute(`module:${id}`)}
-          />
+          <ErrorBoundary title="Dashboard failed to render">
+            <Dashboard
+              modules={catalog.modules}
+              health={health}
+              settings={settings}
+              updateStatus={updateStatus}
+              checkingUpdates={checkingUpdates}
+              onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
+              onOpenModule={(id) => navigate(`module:${id}`)}
+              onToggleFavorite={(id) => void toggleFavorite(id)}
+            />
+          </ErrorBoundary>
         ) : null}
 
         {route === "settings" ? (
-          <Settings
-            settings={settings}
-            modules={catalog.modules}
-            schemas={catalog.schemas}
-            onSave={saveSettings}
-          />
+          <ErrorBoundary title="Settings failed to render">
+            <Settings
+              settings={settings}
+              modules={catalog.modules}
+              schemas={catalog.schemas}
+              onSave={saveSettings}
+            />
+          </ErrorBoundary>
         ) : null}
 
         {route === "about" ? (
-          <About
-            diagnostics={diagnostics}
-            updateStatus={updateStatus}
-            checkingUpdates={checkingUpdates}
-            onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
-          />
+          <ErrorBoundary title="About failed to render">
+            <About
+              diagnostics={diagnostics}
+              updateStatus={updateStatus}
+              checkingUpdates={checkingUpdates}
+              onCheckUpdates={() => void runUpdateCheck(settings.updates.autoDownload)}
+            />
+          </ErrorBoundary>
         ) : null}
 
         {moduleId ? (
-          <ErrorBoundary title={`${activeModule?.name ?? "Module"} failed to render`}>
+          <ErrorBoundary
+            key={moduleId}
+            title={`${activeModule?.name ?? "Module"} failed to render`}
+          >
             {ModuleView ? (
               <ModuleView moduleId={moduleId} />
             ) : (
-              <div className="card">
+              <div className="card empty-state">
                 <h2>{activeModule?.name ?? moduleId}</h2>
                 <p className="muted">
                   This module is registered in the host, and the frontend does not have a view for

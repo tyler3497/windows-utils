@@ -74,6 +74,9 @@ impl Default for UpdatePreferences {
     }
 }
 
+/// Maximum number of recently opened modules retained in SQLite.
+pub const MAX_RECENT_MODULES: usize = 8;
+
 /// Centralized application settings persisted in SQLite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -83,6 +86,10 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     pub start_minimized: bool,
     pub updates: UpdatePreferences,
+    #[serde(default)]
+    pub favorite_modules: Vec<String>,
+    #[serde(default)]
+    pub recent_modules: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -93,8 +100,58 @@ impl Default for AppSettings {
             minimize_to_tray: true,
             start_minimized: false,
             updates: UpdatePreferences::default(),
+            favorite_modules: Vec::new(),
+            recent_modules: Vec::new(),
         }
     }
+}
+
+impl AppSettings {
+    /// Drop empty or duplicate module ids and cap the recent list.
+    pub fn sanitized(mut self) -> Self {
+        self.favorite_modules = sanitize_module_ids(self.favorite_modules, None);
+        self.recent_modules = sanitize_module_ids(self.recent_modules, Some(MAX_RECENT_MODULES));
+        self
+    }
+
+    pub fn toggle_favorite(&mut self, module_id: &str) {
+        let module_id = module_id.trim();
+        if module_id.is_empty() {
+            return;
+        }
+        if let Some(index) = self.favorite_modules.iter().position(|id| id == module_id) {
+            self.favorite_modules.remove(index);
+        } else {
+            self.favorite_modules.push(module_id.to_string());
+        }
+        *self = self.clone().sanitized();
+    }
+
+    pub fn record_recent(&mut self, module_id: &str) {
+        let module_id = module_id.trim();
+        if module_id.is_empty() {
+            return;
+        }
+        self.recent_modules.retain(|id| id != module_id);
+        self.recent_modules.insert(0, module_id.to_string());
+        *self = self.clone().sanitized();
+    }
+}
+
+fn sanitize_module_ids(ids: Vec<String>, limit: Option<usize>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut sanitized = Vec::new();
+    for id in ids {
+        let trimmed = id.trim();
+        if trimmed.is_empty() || !seen.insert(trimmed.to_string()) {
+            continue;
+        }
+        sanitized.push(trimmed.to_string());
+        if limit.is_some_and(|max| sanitized.len() >= max) {
+            break;
+        }
+    }
+    sanitized
 }
 
 /// Snapshot of a registered module for the frontend.

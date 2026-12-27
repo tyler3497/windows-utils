@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EmptyState } from "../../components/EmptyState";
 import {
   clearYoutubeFallbackNotice,
   getYoutubePlayerState,
@@ -8,6 +9,7 @@ import {
   subscribeYoutubePlayer,
   validateYoutubeUrl,
 } from "../../lib/ipc";
+import { subscribeSafely } from "../../lib/subscribe";
 import type { YoutubePlayerState, YoutubeUrl } from "../../types";
 import type { ModuleViewProps } from "../registry";
 import {
@@ -19,7 +21,7 @@ import {
 
 const PLAYER_HOST_ID = "youtube-iframe-host";
 
-export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
+export function YoutubePlayerView(_props: ModuleViewProps) {
   const [url, setUrl] = useState("");
   const [parsed, setParsed] = useState<YoutubeUrl | null>(null);
   const [urlError, setUrlError] = useState<string | null>(null);
@@ -47,15 +49,9 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
 
   useEffect(() => {
     void refresh();
-    let unlisten: (() => void) | undefined;
-    void subscribeYoutubePlayer((next) => {
+    return subscribeSafely(subscribeYoutubePlayer, (next) => {
       setState(next);
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, [refresh]);
 
   useEffect(() => {
@@ -93,7 +89,9 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
               if (data.title) {
                 setTitle(data.title);
               }
+              setCurrentTime(event.target.getCurrentTime() || 0);
               setDuration(event.target.getDuration() || 0);
+              setMuted(event.target.isMuted());
               if (event.data === api.PlayerState.PLAYING) {
                 void refreshYoutubeAudioRouting().then(setState).catch(() => undefined);
               }
@@ -120,7 +118,7 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
   }, []);
 
   useEffect(() => {
-    if (!ready) {
+    if (!ready || !playing) {
       return undefined;
     }
     const timer = window.setInterval(() => {
@@ -133,13 +131,14 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
       setMuted(player.isMuted());
     }, 250);
     return () => window.clearInterval(timer);
-  }, [ready]);
+  }, [ready, playing]);
 
+  const playerVolume = state?.volume;
   useEffect(() => {
-    if (ready && playerRef.current && state) {
-      playerRef.current.setVolume(state.volume);
+    if (ready && playerRef.current && playerVolume != null) {
+      playerRef.current.setVolume(playerVolume);
     }
-  }, [ready, state]);
+  }, [ready, playerVolume]);
 
   async function onLoad() {
     setUrlError(null);
@@ -244,9 +243,19 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
         </div>
       ) : null}
 
-      {urlError ? <div className="error-panel">{urlError}</div> : null}
-      {playerError ? <div className="error-panel">{playerError}</div> : null}
-      {state?.lastError ? <div className="error-panel">{state.lastError}</div> : null}
+      {playerError ? (
+        <div className="error-panel" role="alert">
+          <p>{playerError}</p>
+          <button className="btn" type="button" onClick={() => setPlayerError(null)}>
+            Dismiss
+          </button>
+        </div>
+      ) : null}
+      {state?.lastError ? (
+        <div className="error-panel" role="alert">
+          {state.lastError}
+        </div>
+      ) : null}
 
       <section className="card stack">
         <div className="field">
@@ -261,7 +270,14 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
                 void onLoad();
               }
             }}
+            aria-invalid={Boolean(urlError)}
+            aria-describedby={urlError ? "youtube-url-error" : undefined}
           />
+          {urlError ? (
+            <p className="danger-text" id="youtube-url-error" role="alert">
+              {urlError}
+            </p>
+          ) : null}
         </div>
         <div className="row">
           <button className="btn primary" type="button" onClick={() => void onLoad()}>
@@ -283,16 +299,27 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
             <div className="muted">Now playing</div>
             <h2>{title ?? "No video loaded"}</h2>
           </div>
-          <span className="pill">{moduleId}</span>
+          <span className="pill">{parsed ? "Ready" : "Idle"}</span>
         </div>
         <div className="youtube-frame">
           <div id={PLAYER_HOST_ID} ref={hostRef} />
+          {!parsed ? (
+            <div className="youtube-empty-overlay">
+              <strong>No video loaded</strong>
+              <span>Paste a YouTube URL above and choose Load video.</span>
+            </div>
+          ) : null}
         </div>
         <div className="youtube-controls">
-          <button className="btn primary" type="button" disabled={!ready} onClick={togglePlay}>
+          <button
+            className="btn primary"
+            type="button"
+            disabled={!ready || !parsed}
+            onClick={togglePlay}
+          >
             {playing ? "Pause" : "Play"}
           </button>
-          <button className="btn" type="button" disabled={!ready} onClick={toggleMute}>
+          <button className="btn" type="button" disabled={!ready || !parsed} onClick={toggleMute}>
             {muted ? "Unmute" : "Mute"}
           </button>
           <label className="youtube-slider">
@@ -355,8 +382,14 @@ export function YoutubePlayerView({ moduleId }: ModuleViewProps) {
             );
           })}
           {state && state.devices.length === 0 ? (
-            <p className="muted">No active playback devices were found.</p>
+            <EmptyState
+              title="No active playback devices"
+              description="Connect an output device to route YouTube audio independently of the Windows default."
+              actionLabel="Refresh devices"
+              onAction={() => void refresh()}
+            />
           ) : null}
+          {!state && !playerError ? <p className="muted">Loading player audio devices…</p> : null}
         </div>
       </section>
     </div>
