@@ -42,7 +42,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEMkNENEU1NjQyODZCRUUKUldUdWF5aGs1ZFFzalcwT0lYWjNIRzltMDVqZXVKcjg4bTBLTHFjcng1Z1M1WWFCMi9HbnkvaDYK",
       "endpoints": [
         "https://github.com/tyler3497/windows-utils/releases/latest/download/latest.json"
       ],
