@@ -9,6 +9,7 @@ use crate::router::{ProcessAudioRouter, RouterError, RouterResult};
 pub struct MockProcessAudioRouter {
     routes: Mutex<HashMap<u32, String>>,
     known_devices: Mutex<Option<Vec<String>>>,
+    set_calls: Mutex<u32>,
 }
 
 impl MockProcessAudioRouter {
@@ -20,6 +21,7 @@ impl MockProcessAudioRouter {
                 "mock-headset".into(),
                 "mock-hdmi".into(),
             ])),
+            set_calls: Mutex::new(0),
         }
     }
 
@@ -27,6 +29,7 @@ impl MockProcessAudioRouter {
         Self {
             routes: Mutex::new(HashMap::new()),
             known_devices: Mutex::new(Some(devices)),
+            set_calls: Mutex::new(0),
         }
     }
 
@@ -35,11 +38,16 @@ impl MockProcessAudioRouter {
         Self {
             routes: Mutex::new(HashMap::new()),
             known_devices: Mutex::new(None),
+            set_calls: Mutex::new(0),
         }
     }
 
     pub fn snapshot(&self) -> HashMap<u32, String> {
         self.routes.lock().clone()
+    }
+
+    pub fn set_call_count(&self) -> u32 {
+        *self.set_calls.lock()
     }
 }
 
@@ -53,6 +61,7 @@ impl ProcessAudioRouter for MockProcessAudioRouter {
                 return Err(RouterError::DeviceNotFound(device_id.to_string()));
             }
         }
+        *self.set_calls.lock() += 1;
         self.routes.lock().insert(pid, device_id.to_string());
         Ok(())
     }

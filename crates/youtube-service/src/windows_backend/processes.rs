@@ -6,8 +6,8 @@
 //! user-data folder share that Audio service. This module therefore:
 //!
 //! 1. Walks descendants of the current host process
-//! 2. Collects `msedgewebview2.exe` helpers in that tree
-//! 3. Adds any Core Audio session PIDs that belong to the same tree
+//! 2. Collects the `audio.mojom.AudioService` WebView2 helper in that tree
+//! 3. Adds Core Audio session PIDs that belong to the same tree, excluding the host
 //!
 //! Routing those PIDs leaves unrelated apps, including other WebView2 hosts,
 //! on their own persisted endpoints.
@@ -36,20 +36,30 @@ const WEBVIEW2_EXE: &str = "msedgewebview2.exe";
 pub fn discover_player_audio_pids() -> Vec<u32> {
     let host = std::process::id();
     let mut pids = HashSet::new();
-    pids.insert(host);
 
     if let Ok(tree) = process_tree() {
         for pid in descendants(host, &tree) {
             if process_image_name(pid)
                 .map(|name| name.eq_ignore_ascii_case(WEBVIEW2_EXE))
                 .unwrap_or(false)
+                && process_command_line(pid)
+                    .map(|command| {
+                        command
+                            .to_ascii_lowercase()
+                            .contains("audio.mojom.audioservice")
+                    })
+                    .unwrap_or(false)
             {
                 pids.insert(pid);
             }
         }
         if let Ok(sessions) = audio_session_pids() {
             for pid in sessions {
-                if pid == host || is_descendant(pid, host, &tree) {
+                // Route WebView2 / audio-session children only. Persisting an
+                // endpoint on the Tauri host makes GetDefaultAudioEndpoint
+                // report that device as the Windows default for this process.
+                // Network, GPU, and renderer helpers reject persisted routing.
+                if pid != host && is_descendant(pid, host, &tree) {
                     pids.insert(pid);
                 }
             }
@@ -105,6 +115,63 @@ fn is_descendant(pid: u32, root: u32, tree: &HashMap<u32, u32>) -> bool {
         current = parent;
     }
     false
+}
+
+fn process_command_line(pid: u32) -> Option<String> {
+    // ProcessCommandLineInformation = 60. Available on Windows 10 and later.
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process_handle: HANDLE,
+            process_information_class: u32,
+            process_information: *mut core::ffi::c_void,
+            process_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut needed = 0u32;
+        let _ = NtQueryInformationProcess(
+            handle,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+        );
+        if needed == 0 {
+            let _ = CloseHandle(handle);
+            return None;
+        }
+        let mut buffer = vec![0u8; needed as usize];
+        let status = NtQueryInformationProcess(
+            handle,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            buffer.as_mut_ptr() as *mut core::ffi::c_void,
+            needed,
+            &mut needed,
+        );
+        let _ = CloseHandle(handle);
+        if status < 0 {
+            return None;
+        }
+        let unicode = &*(buffer.as_ptr() as *const UnicodeString);
+        if unicode.buffer.is_null() || unicode.length == 0 {
+            return None;
+        }
+        let chars = std::slice::from_raw_parts(unicode.buffer, (unicode.length / 2) as usize);
+        Some(String::from_utf16_lossy(chars))
+    }
 }
 
 fn process_image_name(pid: u32) -> Option<String> {

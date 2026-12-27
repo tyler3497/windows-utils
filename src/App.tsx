@@ -19,6 +19,7 @@ import {
 import { subscribeSafely } from "./lib/subscribe";
 import { applyTheme, subscribeSystemTheme } from "./lib/theme";
 import { getModuleView } from "./modules/registry";
+import { YoutubePlayerView } from "./modules/youtube-player/YoutubePlayerView";
 import type {
   AppRoute,
   AppSettings,
@@ -45,6 +46,8 @@ export default function App() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [youtubeMounted, setYoutubeMounted] = useState(false);
+  const youtubeActive = route === "module:youtube-player";
 
   const refresh = useCallback(async () => {
     try {
@@ -123,6 +126,12 @@ export default function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (youtubeActive) {
+      setYoutubeMounted(true);
+    }
+  }, [youtubeActive]);
 
   useEffect(() => {
     applyTheme(settings.theme);
@@ -262,7 +271,28 @@ export default function App() {
           </ErrorBoundary>
         ) : null}
 
-        {moduleId ? (
+        {youtubeMounted || youtubeActive ? (
+          <div
+            className={youtubeActive ? undefined : "module-keepalive-hidden"}
+            aria-hidden={!youtubeActive}
+            ref={(node) => {
+              if (!node) {
+                return;
+              }
+              if (youtubeActive) {
+                node.removeAttribute("inert");
+              } else {
+                node.setAttribute("inert", "");
+              }
+            }}
+          >
+            <ErrorBoundary title="YouTube Player failed to render">
+              <YoutubePlayerView moduleId="youtube-player" />
+            </ErrorBoundary>
+          </div>
+        ) : null}
+
+        {moduleId && moduleId !== "youtube-player" ? (
           <ErrorBoundary
             key={moduleId}
             title={`${activeModule?.name ?? "Module"} failed to render`}

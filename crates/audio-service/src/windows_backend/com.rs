@@ -20,21 +20,22 @@ pub struct ComGuard {
 impl ComGuard {
     pub fn new() -> AudioResult<Self> {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-        if hr == S_OK || hr == S_FALSE {
+        if hr == S_OK {
             return Ok(Self {
                 should_uninitialize: true,
             });
         }
-        if hr == RPC_E_CHANGED_MODE {
-            // The thread is already initialized as STA. Core Audio still works;
-            // we must not uninitialize someone else's apartment.
+        if hr == S_FALSE || hr == RPC_E_CHANGED_MODE {
+            // S_FALSE: COM is already initialized on this thread.
+            // RPC_E_CHANGED_MODE: the thread is already STA. Core Audio still
+            // works; we must not uninitialize someone else's apartment.
             return Ok(Self {
                 should_uninitialize: false,
             });
         }
         if hr.is_ok() {
             return Ok(Self {
-                should_uninitialize: true,
+                should_uninitialize: false,
             });
         }
         Err(AudioError::Backend(format!(

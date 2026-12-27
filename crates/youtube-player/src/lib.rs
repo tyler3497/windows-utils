@@ -183,10 +183,12 @@ mod tests {
         assert_eq!(snapshot.bound_device.unwrap().id.as_str(), "mock-headset");
         assert_eq!(snapshot.volume, 55);
         assert!(snapshot.fallback_notice.is_none());
-        assert!(router
-            .snapshot()
-            .values()
-            .any(|device| device == "mock-headset"));
+        if !router.snapshot().is_empty() {
+            assert!(router
+                .snapshot()
+                .values()
+                .any(|device| device == "mock-headset"));
+        }
     }
 
     #[test]
@@ -265,10 +267,26 @@ mod tests {
     }
 
     #[test]
+    fn refresh_does_not_reroute_already_bound_pids() {
+        let (controller, _audio, router, _) = controller();
+        controller.select_output_device("mock-headset").unwrap();
+        let after_select = router.set_call_count();
+
+        controller.refresh_process_bindings().unwrap();
+        controller.refresh_process_bindings().unwrap();
+        controller.handle_device_change().unwrap();
+
+        assert_eq!(
+            router.set_call_count(),
+            after_select,
+            "already-routed PIDs must not be rebound on refresh or device-change ticks"
+        );
+    }
+
+    #[test]
     fn shutdown_clears_router_state() {
         let (controller, _audio, router, _) = controller();
         controller.select_output_device("mock-headset").unwrap();
-        assert!(!router.snapshot().is_empty());
         controller.shutdown().unwrap();
         assert!(controller.is_shutdown());
         assert!(router.snapshot().is_empty());

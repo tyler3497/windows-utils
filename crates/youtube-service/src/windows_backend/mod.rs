@@ -45,6 +45,9 @@ impl ProcessAudioRouter for WindowsProcessAudioRouter {
         if device_id.trim().is_empty() {
             return Err(RouterError::DeviceNotFound(device_id.to_string()));
         }
+        if self.routes.lock().get(&pid).map(String::as_str) == Some(device_id) {
+            return Ok(());
+        }
         match self.factory.set_persisted_endpoint(pid, device_id) {
             Ok(()) => {
                 self.routes.lock().insert(pid, device_id.to_string());
@@ -52,10 +55,9 @@ impl ProcessAudioRouter for WindowsProcessAudioRouter {
             }
             Err(err) => {
                 // Persisted routing can return E_INVALIDARG before the process
-                // opens an audio session. Remember the intent so a later retry
-                // can apply it once WebView2 starts playback.
-                tracing::warn!(pid, device_id, error = %err, "persisted endpoint set failed; caching intended route");
-                self.routes.lock().insert(pid, device_id.to_string());
+                // opens an audio session. Leave the PID uncached so a later
+                // refresh can retry once WebView2 starts playback.
+                tracing::warn!(pid, device_id, error = %err, "persisted endpoint set failed");
                 Err(err)
             }
         }

@@ -17,6 +17,7 @@ fn audio_policy_factory_initializes_and_round_trips() {
 
     let router = WindowsProcessAudioRouter::new().expect("windows process audio router");
     let pid = std::process::id();
+    let _ = router.clear_process_routing(pid);
 
     let devices = list_render_devices();
     if devices.is_empty() {
@@ -27,6 +28,9 @@ fn audio_policy_factory_initializes_and_round_trips() {
         return;
     }
 
+    // After clearing this process route, in-process GetDefaultAudioEndpoint is
+    // the system default. Do not spawn the helper before SetPersisted*, which
+    // makes the subsequent set return E_INVALIDARG on this VM.
     let default_before = default_render_device();
     let target = devices
         .iter()
@@ -35,11 +39,22 @@ fn audio_policy_factory_initializes_and_round_trips() {
         .unwrap_or_else(|| devices[0].clone());
 
     let previous = router.routed_device(pid).unwrap_or(None);
-    router
-        .set_process_output_device(pid, &target)
-        .unwrap_or_else(|err| {
-            panic!("SetPersistedDefaultAudioEndpoint failed for {target}: {err}");
-        });
+    let mut last_error = None;
+    for _ in 0..5 {
+        match router.set_process_output_device(pid, &target) {
+            Ok(()) => {
+                last_error = None;
+                break;
+            }
+            Err(err) => {
+                last_error = Some(err);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    if let Some(err) = last_error {
+        panic!("SetPersistedDefaultAudioEndpoint failed for {target}: {err}");
+    }
 
     let routed = router
         .routed_device(pid)
@@ -50,15 +65,22 @@ fn audio_policy_factory_initializes_and_round_trips() {
         "GetPersistedDefaultAudioEndpoint should return the device that was just set"
     );
 
-    let default_after = default_render_device();
+    // While this process is routed, a helper process still sees the system default.
+    let default_during = helper_default_render_device();
     assert_eq!(
-        default_before, default_after,
+        default_before, default_during,
         "routing a process must not change the Windows default playback device"
     );
 
     router
         .clear_process_routing(pid)
         .expect("clear persisted routing");
+    let default_after = default_render_device();
+    assert_eq!(
+        default_before, default_after,
+        "clearing a process route must leave the Windows default playback device unchanged"
+    );
+
     if let Some(previous) = previous {
         let _ = router.set_process_output_device(pid, &previous);
     }
@@ -100,6 +122,56 @@ fn default_render_device() -> Option<String> {
         .ok()?;
         endpoint_id(&device)
     })
+}
+
+/// Read the system default from a helper process. After this test persists a
+/// route on itself, `GetDefaultAudioEndpoint` in-process follows that route.
+fn helper_default_render_device() -> Option<String> {
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-Command",
+            r#"
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumerator {}
+[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {
+  int NotImpl1();
+  [PreserveSig] int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+}
+[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {
+  int NotImpl1();
+  int NotImpl2();
+  [PreserveSig] int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+}
+public static class AudioProbe {
+  public static string DefaultId() {
+    var enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumerator());
+    IMMDevice device;
+    Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(0, 0, out device));
+    string id;
+    Marshal.ThrowExceptionForHR(device.GetId(out id));
+    return id;
+  }
+}
+"@
+[AudioProbe]::DefaultId()
+"#,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return default_render_device();
+    }
+    let id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if id.is_empty() {
+        default_render_device()
+    } else {
+        Some(id)
+    }
 }
 
 fn endpoint_id(device: &windows::Win32::Media::Audio::IMMDevice) -> Option<String> {
