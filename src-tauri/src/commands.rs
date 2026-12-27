@@ -13,6 +13,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::shortcut;
 use crate::state::AppState;
 use crate::tray;
+use crate::updater::{self, UpdateCheckResult};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +62,7 @@ pub fn update_settings(
         theme: settings.theme,
     });
     apply_window_preferences(&app, &settings);
+    apply_autostart(&app, settings.launch_at_startup);
     Ok(settings)
 }
 
@@ -257,6 +259,25 @@ fn warn_youtube_settings(message: &str) {
     tracing::warn!(error = message, "failed to apply YouTube player settings");
 }
 
+#[tauri::command]
+pub async fn check_for_updates(app: AppHandle) -> UpdateCheckResult {
+    let result = updater::check_for_updates(app.clone()).await;
+    updater::emit_status(&app, &result);
+    result
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle) -> CommandResult<()> {
+    updater::install_update(app)
+        .await
+        .map_err(CommandError::new)
+}
+
+#[tauri::command]
+pub fn get_update_status(state: State<AppState>) -> Option<UpdateCheckResult> {
+    state.last_update_check.lock().clone()
+}
+
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {
     if let Some(window) = app.get_webview_window("main") {
         if settings.start_minimized {
@@ -266,5 +287,23 @@ pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {
                 let _ = window.minimize();
             }
         }
+    }
+}
+
+pub fn apply_autostart(app: &AppHandle, enabled: bool) {
+    use tauri_plugin_autostart::ManagerExt;
+
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    if let Err(err) = result {
+        tracing::warn!(
+            error = %err,
+            enabled,
+            "failed to apply Windows startup registration"
+        );
     }
 }

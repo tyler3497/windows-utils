@@ -127,6 +127,26 @@ export interface AudioSwitcherState {
   shortcutError: string | null;
 }
 
+export type UpdateCheckResult =
+  | { status: "upToDate"; currentVersion: string; message: string }
+  | {
+      status: "updateAvailable";
+      version: string;
+      notes: string | null;
+      date: string | null;
+      currentVersion: string;
+    }
+  | { status: "unconfigured"; reason: string }
+  | { status: "error"; message: string; offline: boolean };
+
+export interface UpdateProgress {
+  phase: "started" | "downloading" | "verifying" | "installing" | "finished" | "error" | string;
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  message: string | null;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
   launchAtStartup: false,

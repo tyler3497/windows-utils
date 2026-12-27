@@ -127,14 +127,17 @@ The main Tauri window hosts both the hub UI and the YouTube embed, so they share
 - A short background refresh re-applies the binding when WebView2 starts its Audio service after the first play command.
 - Exit clears every routed PID.
 
-## Planned GitHub Releases updater (Phase 4)
+## GitHub Releases updater (Phase 4)
 
-The About and Dashboard views already reserve an update area. Phase 4 will:
+The host checks GitHub Releases through `tauri-plugin-updater`:
 
-- Publish signed Windows artifacts to GitHub Releases
-- Check the configured channel (`stable` or `preview`) on startup when enabled
-- Download and apply updates through the Tauri updater plugin
-- Keep user settings in app data so upgrades never replace `settings.db`
+- Stable channel: `https://github.com/tyler3497/windows-utils/releases/latest/download/latest.json`
+- Preview channel: newest non-draft GitHub Release, including prereleases
+- Startup checks honor `updates.checkOnStartup` in SQLite
+- `updates.autoDownload` downloads, verifies, and installs without a second click; otherwise the UI notifies and waits for **Install & Restart**
+- Downloads land in a temporary directory and are signature-checked before the installer runs, so a failed update cannot replace `%APPDATA%\WindowsUtils\settings.db`
+
+Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY` in `tauri.conf.json`, update checks return `Unconfigured` instead of contacting GitHub.
 
 ## IPC surface
 
@@ -156,6 +159,9 @@ The About and Dashboard views already reserve an update area. Phase 4 will:
 | `set_youtube_volume` | Persist player volume |
 | `refresh_youtube_audio_routing` | Re-discover WebView2 audio PIDs and re-apply the binding |
 | `clear_youtube_fallback_notice` | Dismiss the disconnect fallback banner |
+| `check_for_updates` | Query GitHub Releases and return structured updater status |
+| `install_update` | Download, verify, and apply a pending signed update |
+| `get_update_status` | Last updater result, used when the UI loads after a startup check |
 
 ## Phase 3 verification
 

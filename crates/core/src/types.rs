@@ -29,7 +29,7 @@ impl ThemePreference {
     }
 }
 
-/// Release channel used by the planned GitHub Releases updater.
+/// Release channel used by the GitHub Releases updater.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateChannel {
@@ -55,7 +55,7 @@ impl UpdateChannel {
     }
 }
 
-/// Update-related preferences. The updater itself lands in Phase 4.
+/// Update-related preferences persisted in SQLite and honored by the host updater.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePreferences {

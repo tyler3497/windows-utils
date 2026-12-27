@@ -14,6 +14,8 @@ import {
   type ModuleInfo,
   DEFAULT_YOUTUBE_PLAYER_SETTINGS,
   type ThemePreference,
+  type UpdateCheckResult,
+  type UpdateProgress,
   type YoutubePlayerState,
   type YoutubeUrl,
 } from "../types";
@@ -323,6 +325,53 @@ export async function subscribeYoutubePlayer(
     };
   }
   return listen<YoutubePlayerState>("youtube-player://changed", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (!isTauriRuntime()) {
+    return {
+      status: "unconfigured",
+      reason:
+        "Browser preview cannot reach the GitHub Releases updater. Run the desktop app to check for updates.",
+    };
+  }
+  return call<UpdateCheckResult>("check_for_updates");
+}
+
+export async function installUpdate(): Promise<void> {
+  if (!isTauriRuntime()) {
+    throw new Error("Updates can only be installed from the desktop app.");
+  }
+  return call<void>("install_update");
+}
+
+export async function getUpdateStatus(): Promise<UpdateCheckResult | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  return call<UpdateCheckResult | null>("get_update_status");
+}
+
+export async function subscribeUpdateStatus(
+  onChange: (status: UpdateCheckResult) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  return listen<UpdateCheckResult>("updater://status", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeUpdateProgress(
+  onChange: (progress: UpdateProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  return listen<UpdateProgress>("updater://progress", (event) => {
     onChange(event.payload);
   });
 }
