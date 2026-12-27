@@ -75,6 +75,40 @@ export interface YoutubeUrl {
   canonicalUrl: string;
 }
 
+export interface AudioDevice {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  isAvailable: boolean;
+}
+
+export interface AudioSwitcherSettings {
+  deviceA: string | null;
+  deviceB: string | null;
+  fallbackDevice: string | null;
+  globalShortcut: string;
+  shortcutEnabled: boolean;
+}
+
+export interface DeviceSlot {
+  configuredId: string | null;
+  name: string | null;
+  available: boolean;
+  isDefault: boolean;
+}
+
+export interface AudioSwitcherState {
+  devices: AudioDevice[];
+  currentDevice: AudioDevice | null;
+  deviceA: DeviceSlot;
+  deviceB: DeviceSlot;
+  fallback: DeviceSlot;
+  settings: AudioSwitcherSettings;
+  lastError: string | null;
+  shortcutRegistered: boolean;
+  shortcutError: string | null;
+}
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
   launchAtStartup: false,
@@ -85,4 +119,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
     autoDownload: false,
     channel: "stable",
   },
+};
+
+export const DEFAULT_AUDIO_SWITCHER_SETTINGS: AudioSwitcherSettings = {
+  deviceA: null,
+  deviceB: null,
+  fallbackDevice: null,
+  globalShortcut: "Ctrl+Alt+A",
+  shortcutEnabled: true,
 };

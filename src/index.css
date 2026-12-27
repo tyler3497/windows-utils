@@ -326,3 +326,56 @@ html.dark .toggle.on {
   border-radius: 10px;
   padding: 16px;
 }
+
+.switch-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.switch-button {
+  min-width: 140px;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.device-row.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.shortcut-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 800px) {
+  .switch-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}

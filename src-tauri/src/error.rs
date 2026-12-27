@@ -38,4 +38,16 @@ impl From<youtube_service::YoutubeUrlError> for CommandError {
     }
 }
 
+impl From<audio_service::AudioError> for CommandError {
+    fn from(value: audio_service::AudioError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+impl From<audio_switcher::SwitcherError> for CommandError {
+    fn from(value: audio_switcher::SwitcherError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
 pub type CommandResult<T> = Result<T, CommandError>;

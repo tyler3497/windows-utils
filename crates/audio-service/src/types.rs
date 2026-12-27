@@ -22,6 +22,12 @@ impl From<&str> for DeviceId {
     }
 }
 
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Playback (or capture) device advertised by an [`crate::AudioService`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +50,9 @@ pub enum AudioEvent {
 pub enum AudioError {
     #[error("audio device not found: {0}")]
     NotFound(String),
+
+    #[error("audio device is not available: {0}")]
+    Unavailable(String),
 
     #[error("no default playback device is available")]
     NoDefaultDevice,

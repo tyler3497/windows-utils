@@ -1,15 +1,18 @@
 mod commands;
 mod error;
+mod shortcut;
 mod state;
+mod tray;
 
 use std::sync::Arc;
 
-use audio_service::MockAudioService;
-use audio_switcher::AudioSwitcherModule;
+use audio_service::{create_audio_service, AudioEvent, MockAudioService};
+use audio_switcher::{AudioSwitcherController, AudioSwitcherModule};
 use module_api::{ModuleContext, ModuleManager};
-use tauri::Manager;
-use tracing::info;
-use windows_utils_core::{init_logging, Database, EventBus, SETTINGS_DB_FILE};
+use tauri::{Emitter, Manager, WindowEvent};
+use tauri_plugin_global_shortcut::Builder as GlobalShortcutBuilder;
+use tracing::{error, info, warn};
+use windows_utils_core::{init_logging, Database, EventBus, HubEvent, SETTINGS_DB_FILE};
 use youtube_player::YoutubePlayerModule;
 use youtube_service::MockProcessAudioRouter;
 
@@ -20,6 +23,13 @@ pub fn run() {
     init_logging();
 
     tauri::Builder::default()
+        .plugin(
+            GlobalShortcutBuilder::new()
+                .with_handler(|app, shortcut, event| {
+                    shortcut::handle_shortcut(app, shortcut, event.state);
+                })
+                .build(),
+        )
         .setup(|app| {
             let app_data = app.path().app_data_dir().map_err(|err| {
                 std::io::Error::other(format!("failed to resolve app data dir: {err}"))
@@ -32,20 +42,71 @@ pub fn run() {
             let event_bus = EventBus::new();
             let module_ctx = ModuleContext::new(event_bus.clone(), db.clone());
 
-            // Phase 1 wires mock backends. Real Core Audio and process routing
-            // land in Phase 2 and Phase 3.
-            let audio = Arc::new(MockAudioService::default());
+            let (audio, audio_backend) = match create_audio_service() {
+                Ok(created) => created,
+                Err(err) => {
+                    error!(error = %err, "Windows Core Audio backend failed to start; using mock devices");
+                    (
+                        Arc::new(MockAudioService::default()) as Arc<dyn audio_service::AudioService>,
+                        "mock-fallback",
+                    )
+                }
+            };
             let router = Arc::new(MockProcessAudioRouter::new());
 
             let mut manager = ModuleManager::new();
-            manager.register(Box::new(AudioSwitcherModule::new(audio)))?;
+            manager.register(Box::new(AudioSwitcherModule::new(audio.clone())))?;
             manager.register(Box::new(YoutubePlayerModule::new(router)))?;
             manager.init_all(&module_ctx);
 
-            app.manage(AppState::new(
-                db, db_path, event_bus, manager, module_ctx, "mock", "mock",
+            let audio_switcher = Arc::new(AudioSwitcherController::new(
+                audio.clone(),
+                db.clone(),
+                event_bus.clone(),
             ));
+
+            let settings = db.load_app_settings().unwrap_or_default();
+            app.manage(AppState::new(
+                db,
+                db_path,
+                event_bus.clone(),
+                manager,
+                module_ctx,
+                audio_backend,
+                "mock",
+                audio.clone(),
+                audio_switcher.clone(),
+            ));
+
+            tray::setup_tray(app.handle())?;
+            if let Ok(switcher_settings) = audio_switcher.load_settings() {
+                shortcut::apply_from_settings(app.handle(), &switcher_settings);
+            }
+            commands::apply_window_preferences(app.handle(), &settings);
+
+            spawn_audio_event_forwarder(app.handle().clone(), audio, audio_switcher, event_bus);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            let Some(state) = window.app_handle().try_state::<AppState>() else {
+                return;
+            };
+            let settings = state.db.load_app_settings().unwrap_or_default();
+            match event {
+                WindowEvent::CloseRequested { api, .. } if settings.minimize_to_tray => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                WindowEvent::Resized(_)
+                    if settings.minimize_to_tray && window.is_minimized().unwrap_or(false) =>
+                {
+                    let _ = window.hide();
+                }
+                _ => {}
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::list_modules,
@@ -59,6 +120,10 @@ pub fn run() {
             commands::health,
             commands::diagnostics,
             commands::validate_youtube_url,
+            commands::list_audio_devices,
+            commands::get_audio_switcher_state,
+            commands::toggle_audio_output,
+            commands::select_audio_device,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Windows Utils")
@@ -69,4 +134,44 @@ pub fn run() {
                 }
             }
         });
+}
+
+fn spawn_audio_event_forwarder(
+    app: tauri::AppHandle,
+    audio: Arc<dyn audio_service::AudioService>,
+    audio_switcher: Arc<AudioSwitcherController>,
+    event_bus: EventBus,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut rx = audio.subscribe_changes();
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    match &event {
+                        AudioEvent::DevicesChanged => {
+                            event_bus.publish(HubEvent::AudioDevicesChanged);
+                        }
+                        AudioEvent::DefaultDeviceChanged { device_id } => {
+                            event_bus.publish(HubEvent::AudioDefaultDeviceChanged {
+                                device_id: device_id.as_str().to_string(),
+                            });
+                        }
+                    }
+                    match audio_switcher.handle_device_change() {
+                        Ok(snapshot) => {
+                            let _ = app.emit("audio-switcher://changed", snapshot);
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "failed to refresh audio switcher after device change");
+                        }
+                    }
+                    tray::refresh_tray(&app);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!(skipped, "audio event subscriber lagged");
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
 }
