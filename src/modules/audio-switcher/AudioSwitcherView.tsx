@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { EmptyState } from "../../components/EmptyState";
 import {
   getAudioSwitcherState,
   selectAudioDevice,
   subscribeAudioSwitcher,
   toggleAudioOutput,
 } from "../../lib/ipc";
+import { subscribeSafely } from "../../lib/subscribe";
 import type { AudioSwitcherState, DeviceSlot } from "../../types";
 import type { ModuleViewProps } from "../registry";
 
@@ -26,15 +28,9 @@ export function AudioSwitcherView(_props: ModuleViewProps) {
 
   useEffect(() => {
     void refresh();
-    let unlisten: (() => void) | undefined;
-    void subscribeAudioSwitcher(() => {
+    return subscribeSafely(subscribeAudioSwitcher, () => {
       void refresh();
-    }).then((fn) => {
-      unlisten = fn;
     });
-    return () => {
-      unlisten?.();
-    };
   }, [refresh]);
 
   async function run(action: () => Promise<AudioSwitcherState>) {
@@ -54,8 +50,13 @@ export function AudioSwitcherView(_props: ModuleViewProps) {
         setNotice("Already using the fallback device because neither Device A nor Device B is active.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      await refresh();
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        setState(await getAudioSwitcherState());
+      } catch {
+        // Keep the original action error if the refresh also fails.
+      }
+      setError(message);
     } finally {
       setBusy(false);
     }
@@ -92,7 +93,19 @@ export function AudioSwitcherView(_props: ModuleViewProps) {
         </button>
       </section>
 
-      {error ? <div className="error-panel">{error}</div> : null}
+      {error ? (
+        <div className="error-panel" role="alert">
+          <p>{error}</p>
+          <div className="row" style={{ justifyContent: "flex-start" }}>
+            <button className="btn" type="button" onClick={() => void refresh()}>
+              Refresh
+            </button>
+            <button className="btn" type="button" onClick={() => setError(null)}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
       {notice ? (
         <div className="banner" role="status">
           {notice}
@@ -135,8 +148,14 @@ export function AudioSwitcherView(_props: ModuleViewProps) {
             </button>
           ))}
           {state && state.devices.length === 0 ? (
-            <p className="muted">No active playback devices were found.</p>
+            <EmptyState
+              title="No active playback devices"
+              description="Connect speakers, headphones, or a DAC. This list refreshes when Windows reports a device change."
+              actionLabel="Refresh devices"
+              onAction={() => void refresh()}
+            />
           ) : null}
+          {!state && !error ? <p className="muted">Loading playback devices…</p> : null}
         </div>
       </section>
     </div>

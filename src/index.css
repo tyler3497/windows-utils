@@ -16,6 +16,10 @@
   --danger: #c42b1c;
   --ok: #0f7b0f;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.04);
+  --focus: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
+  --radius: 10px;
+  --radius-sm: 8px;
+  --transition: 140ms ease;
 }
 
 html.dark {
@@ -32,6 +36,7 @@ html.dark {
   --danger: #ff99a4;
   --ok: #6ccb5f;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.28);
+  --focus: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
 }
 
 html,
@@ -115,8 +120,9 @@ select {
   color: var(--text);
   text-align: left;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+  transition: background var(--transition), color var(--transition);
 }
 
 .nav-item:hover {
@@ -127,6 +133,11 @@ select {
   background: var(--accent-soft);
   color: var(--text);
   font-weight: 600;
+}
+
+.nav-item-label {
+  flex: 1;
+  min-width: 0;
 }
 
 .nav-icon {
@@ -155,6 +166,10 @@ select {
   .main-pane {
     padding: 20px 16px 28px;
   }
+
+  .skip-link {
+    right: 12px;
+  }
 }
 
 .page-header {
@@ -182,7 +197,7 @@ select {
 .card {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 16px;
 }
@@ -237,6 +252,23 @@ select {
   border-radius: 6px;
   padding: 7px 12px;
   cursor: pointer;
+  transition: background var(--transition), border-color var(--transition), transform var(--transition);
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: #106ebe;
+  border-color: #106ebe;
+  color: white;
+}
+
+html.dark .btn.primary:hover:not(:disabled) {
+  background: #4cc2ff;
+  border-color: #4cc2ff;
+  color: #003544;
 }
 
 .btn.primary {
@@ -267,7 +299,8 @@ html.dark .btn.primary {
 }
 
 .field input,
-.field select {
+.field select,
+.shortcut-recorder input {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
@@ -348,10 +381,19 @@ html.dark .toggle.on {
 }
 
 .error-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
   border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
   background: color-mix(in srgb, var(--danger) 8%, var(--bg-elevated));
-  border-radius: 10px;
+  border-radius: var(--radius);
   padding: 16px;
+}
+
+.error-panel h2,
+.error-panel p {
+  margin: 0;
 }
 
 .switch-hero {
@@ -383,10 +425,15 @@ html.dark .toggle.on {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   cursor: pointer;
   text-align: left;
+  transition: background var(--transition), border-color var(--transition);
+}
+
+.device-row:hover {
+  background: var(--bg-subtle);
 }
 
 .device-row.active {
@@ -422,6 +469,21 @@ html.dark .toggle.on {
   border: 0;
 }
 
+.youtube-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.92);
+  color: white;
+  text-align: center;
+  padding: 16px;
+  pointer-events: none;
+}
+
 .youtube-controls {
   display: flex;
   flex-wrap: wrap;
@@ -446,6 +508,124 @@ html.dark .toggle.on {
   gap: 6px;
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+
+.skip-link {
+  position: absolute;
+  right: 16px;
+  left: auto;
+  top: -48px;
+  z-index: 20;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+.section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.danger-text {
+  color: var(--danger);
+}
+
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.empty-state h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.module-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  border-radius: 999px;
+  padding: 4px 6px 4px 10px;
+}
+
+.chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.icon-btn {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.icon-btn:hover,
+.icon-btn.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.nav-item:focus-visible,
+.device-row:focus-visible,
+.toggle:focus-visible,
+.icon-btn:focus-visible,
+.chip-main:focus-visible,
+.skip-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.main-pane:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 }
 
 @media (max-width: 800px) {

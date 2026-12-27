@@ -39,7 +39,14 @@ export function UpdateBanner({
       {notes ? <p className="muted">{notes}</p> : null}
       {installing || progress ? (
         <div className="update-progress">
-          <div className="update-progress-track">
+          <div
+            className="update-progress-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent != null ? Math.round(percent) : undefined}
+            aria-label="Update download progress"
+          >
             <div
               className="update-progress-fill"
               style={{ width: `${Math.max(4, percent ?? 8)}%` }}

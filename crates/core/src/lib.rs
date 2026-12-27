@@ -17,7 +17,7 @@ pub use persistence::Database;
 pub use settings::AppSettingsStore;
 pub use types::{
     AppSettings, Diagnostics, HealthStatus, ModuleInfo, ThemePreference, UpdateChannel,
-    UpdatePreferences,
+    UpdatePreferences, MAX_RECENT_MODULES,
 };
 
 /// File name of the settings database inside the app data directory.

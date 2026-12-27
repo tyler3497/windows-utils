@@ -20,10 +20,10 @@ use youtube_service::create_process_audio_router;
 use crate::state::AppState;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     init_logging();
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(
             GlobalShortcutBuilder::new()
                 .with_handler(|app, shortcut, event| {
@@ -90,7 +90,13 @@ pub fn run() {
                 warn!(error = %err, "failed to restore YouTube player output on startup");
             }
 
-            let settings = db.load_app_settings().unwrap_or_default();
+            let settings = match db.load_app_settings() {
+                Ok(settings) => settings,
+                Err(err) => {
+                    warn!(error = %err, "failed to load app settings; using defaults");
+                    windows_utils_core::AppSettings::default()
+                }
+            };
             app.manage(AppState::new(
                 db,
                 db_path,
@@ -129,7 +135,13 @@ pub fn run() {
             let Some(state) = window.app_handle().try_state::<AppState>() else {
                 return;
             };
-            let settings = state.db.load_app_settings().unwrap_or_default();
+            let settings = match state.db.load_app_settings() {
+                Ok(settings) => settings,
+                Err(err) => {
+                    warn!(error = %err, "failed to load window preferences");
+                    windows_utils_core::AppSettings::default()
+                }
+            };
             match event {
                 WindowEvent::CloseRequested { api, .. } if settings.minimize_to_tray => {
                     api.prevent_close();
@@ -148,6 +160,8 @@ pub fn run() {
             commands::get_module_catalog,
             commands::get_settings,
             commands::update_settings,
+            commands::toggle_favorite_module,
+            commands::record_recent_module,
             commands::get_theme,
             commands::set_theme,
             commands::get_module_settings,
@@ -169,17 +183,33 @@ pub fn run() {
             commands::get_update_status,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Windows Utils")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                if let Some(state) = app.try_state::<AppState>() {
-                    if let Err(err) = state.youtube_player.shutdown() {
-                        warn!(error = %err, "failed to clear YouTube audio routing on exit");
-                    }
-                    state.modules.lock().shutdown_all(&state.module_ctx);
-                }
-            }
-        });
+        .map_err(|err| {
+            error!(error = %err, "failed to build Windows Utils");
+            err
+        })?;
+
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            shutdown_hub(app);
+        }
+    });
+    Ok(())
+}
+
+fn shutdown_hub(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        if let Err(err) = state.youtube_player.shutdown() {
+            warn!(error = %err, "failed to clear YouTube audio routing on exit");
+        }
+        state.audio.shutdown();
+        state.modules.lock().shutdown_all(&state.module_ctx);
+        if let Err(err) = state.db.flush() {
+            warn!(error = %err, "failed to flush settings database on exit");
+        }
+    }
+    shortcut::unregister_all(app);
+    tray::remove_tray(app);
+    info!("hub shutdown complete");
 }
 
 fn spawn_audio_event_forwarder(
@@ -236,6 +266,9 @@ fn spawn_youtube_binding_refresh(youtube_player: Arc<YoutubePlayerController>) {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
         loop {
             interval.tick().await;
+            if youtube_player.is_shutdown() {
+                break;
+            }
             if let Err(err) = youtube_player.refresh_process_bindings() {
                 warn!(error = %err, "failed to refresh YouTube process audio bindings");
             }

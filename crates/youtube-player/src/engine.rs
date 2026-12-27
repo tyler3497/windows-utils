@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use audio_service::{AudioDevice, AudioError, AudioService};
@@ -56,6 +57,7 @@ pub struct YoutubePlayerController {
     settings_store: Arc<dyn ModuleSettingsStore>,
     event_bus: EventBus,
     runtime: Mutex<RuntimeState>,
+    shutdown: AtomicBool,
 }
 
 impl YoutubePlayerController {
@@ -77,7 +79,12 @@ impl YoutubePlayerController {
                 last_error: None,
                 fell_back: false,
             }),
+            shutdown: AtomicBool::new(false),
         }
+    }
+
+    pub fn is_shutdown(&self) -> bool {
+        self.shutdown.load(Ordering::SeqCst)
     }
 
     pub fn load_settings(&self) -> PlayerResult<YoutubePlayerSettings> {
@@ -238,6 +245,9 @@ impl YoutubePlayerController {
 
     /// Re-discover WebView2 audio PIDs and re-apply the current binding.
     pub fn refresh_process_bindings(&self) -> PlayerResult<YoutubePlayerSnapshot> {
+        if self.is_shutdown() {
+            return self.snapshot();
+        }
         let bound = self.runtime.lock().bound_device_id.clone();
         if let Some(device_id) = bound {
             self.apply_route(&device_id)?;
@@ -320,6 +330,7 @@ impl YoutubePlayerController {
     }
 
     pub fn shutdown(&self) -> PlayerResult<()> {
+        self.shutdown.store(true, Ordering::SeqCst);
         let pids = {
             let mut runtime = self.runtime.lock();
             let mut pids = runtime.routed_pids.clone();

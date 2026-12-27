@@ -43,11 +43,19 @@ impl NotificationThread {
         })
     }
 
-    pub fn shutdown(mut self) {
+    pub fn shutdown(&mut self) {
         let _ = self.stop.send(());
         if let Some(join) = self.join.take() {
-            let _ = join.join();
+            if let Err(err) = join.join() {
+                error!("audio device monitor thread panicked during shutdown: {err:?}");
+            }
         }
+    }
+}
+
+impl Drop for NotificationThread {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

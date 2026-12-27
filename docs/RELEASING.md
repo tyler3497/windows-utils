@@ -90,3 +90,19 @@ https://github.com/tyler3497/windows-utils/releases/latest/download/latest.json
 ```
 
 The updater requires a valid signature that matches the public key in `tauri.conf.json`. Unsigned or mismatched artifacts are rejected, and a failed download leaves the current install and SQLite settings unchanged.
+
+## `v0.1.0` checklist
+
+Use this list for the first public build. Hardware checks live in [TODO.md](TODO.md).
+
+1. Generate the signing keypair and store the private key plus password in a password manager.
+2. Commit the public key in `src-tauri/tauri.conf.json`.
+3. Add the two GitHub Actions secrets listed above.
+4. Confirm every version field is `0.1.0`.
+5. Push the `v0.1.0` tag and wait for the Release workflow.
+6. Download the NSIS or MSI installer from the GitHub Release and install it on a Windows 10/11 PC.
+7. Launch the installed app and confirm Dashboard, Audio Switcher, YouTube Player, Settings, About, tray, and theme switching.
+8. Confirm **Check for updates** reports a configured updater once `latest.json` is published.
+9. Keep `%APPDATA%\WindowsUtils\settings.db` in mind: upgrades must leave that file in place.
+
+Until step 2 is done, local and CI builds still succeed, and the in-app updater stays in the documented unconfigured state.

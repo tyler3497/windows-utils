@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { DevicePicker } from "../components/DevicePicker";
+import { EmptyState } from "../components/EmptyState";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { Toggle } from "../components/Toggle";
 import {
@@ -11,6 +12,7 @@ import {
   subscribeAudioSwitcher,
   subscribeYoutubePlayer,
 } from "../lib/ipc";
+import { subscribeSafely } from "../lib/subscribe";
 import type {
   AppSettings,
   AudioDevice,
@@ -56,6 +58,12 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         <h1>Settings</h1>
         <p>Appearance, startup behavior, updates, and per-module options.</p>
       </div>
+
+      {saving || message ? (
+        <div className={`banner ${message && message !== "Settings saved." ? "error-panel" : ""}`} role="status">
+          {saving ? "Saving…" : message}
+        </div>
+      ) : null}
 
       <section className="card stack">
         <h2>Appearance</h2>
@@ -150,7 +158,6 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
         ),
       )}
 
-      <p className="muted">{saving ? "Saving…" : message}</p>
     </div>
   );
 }
@@ -183,31 +190,49 @@ function AudioSwitcherSettingsSection() {
   const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
-      const [stored, nextDevices, state] = await Promise.all([
-        getModuleSettings("audio-switcher"),
-        listAudioDevices(),
-        getAudioSwitcherState(),
-      ]);
-      setValues({
-        shortcutEnabled: true,
-        globalShortcut: "Ctrl+Alt+A",
-        ...stored,
-      });
-      setDevices(nextDevices);
-      if (state.shortcutError) {
-        setStatus(state.shortcutError);
+      try {
+        const [stored, nextDevices, state] = await Promise.all([
+          getModuleSettings("audio-switcher"),
+          listAudioDevices(),
+          getAudioSwitcherState(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        setValues({
+          shortcutEnabled: true,
+          globalShortcut: "Ctrl+Alt+A",
+          ...stored,
+        });
+        setDevices(nextDevices);
+        if (state.shortcutError) {
+          setStatus(state.shortcutError);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus(err instanceof Error ? err.message : String(err));
+        }
       }
     }
     void load();
-    let unlisten: (() => void) | undefined;
-    void subscribeAudioSwitcher(() => {
-      void listAudioDevices().then(setDevices);
-    }).then((fn) => {
-      unlisten = fn;
+    const unlisten = subscribeSafely(subscribeAudioSwitcher, () => {
+      void listAudioDevices()
+        .then((nextDevices) => {
+          if (!cancelled) {
+            setDevices(nextDevices);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setStatus(err instanceof Error ? err.message : String(err));
+          }
+        });
     });
     return () => {
-      unlisten?.();
+      cancelled = true;
+      unlisten();
     };
   }, []);
 
@@ -270,7 +295,17 @@ function AudioSwitcherSettingsSection() {
           onChange={(globalShortcut) => void save({ ...values, globalShortcut })}
         />
       </div>
-      {status ? <p className="muted">{status}</p> : null}
+      {devices.length === 0 ? (
+        <EmptyState
+          title="No playback devices"
+          description="Connect an output device to choose Device A, Device B, and a fallback."
+        />
+      ) : null}
+      {status ? (
+        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
+          {status}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -286,25 +321,33 @@ function YoutubePlayerSettingsSection() {
   const [defaultName, setDefaultName] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     async function load() {
-      const [stored, nextDevices, player] = await Promise.all([
-        getModuleSettings("youtube-player"),
-        listAudioDevices(),
-        getYoutubePlayerState(),
-      ]);
-      setValues({
-        rememberedOutputDevice: null,
-        volume: 80,
-        ...stored,
-      });
-      setDevices(nextDevices);
-      setBoundName(player.boundDevice?.name ?? null);
-      setDefaultName(player.defaultDevice?.name ?? null);
+      try {
+        const [stored, nextDevices, player] = await Promise.all([
+          getModuleSettings("youtube-player"),
+          listAudioDevices(),
+          getYoutubePlayerState(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        setValues({
+          rememberedOutputDevice: null,
+          volume: 80,
+          ...stored,
+        });
+        setDevices(nextDevices);
+        setBoundName(player.boundDevice?.name ?? null);
+        setDefaultName(player.defaultDevice?.name ?? null);
+      } catch (err) {
+        if (!cancelled) {
+          setStatus(err instanceof Error ? err.message : String(err));
+        }
+      }
     }
     void load();
-    let unlistenPlayer: (() => void) | undefined;
-    let unlistenAudio: (() => void) | undefined;
-    void subscribeYoutubePlayer((player) => {
+    const unlistenPlayer = subscribeSafely(subscribeYoutubePlayer, (player) => {
       setBoundName(player.boundDevice?.name ?? null);
       setDefaultName(player.defaultDevice?.name ?? null);
       setDevices(player.devices);
@@ -312,17 +355,24 @@ function YoutubePlayerSettingsSection() {
         rememberedOutputDevice: player.settings.rememberedOutputDevice,
         volume: player.settings.volume,
       });
-    }).then((fn) => {
-      unlistenPlayer = fn;
     });
-    void subscribeAudioSwitcher(() => {
-      void listAudioDevices().then(setDevices);
-    }).then((fn) => {
-      unlistenAudio = fn;
+    const unlistenAudio = subscribeSafely(subscribeAudioSwitcher, () => {
+      void listAudioDevices()
+        .then((nextDevices) => {
+          if (!cancelled) {
+            setDevices(nextDevices);
+          }
+        })
+        .catch((err: unknown) => {
+          if (!cancelled) {
+            setStatus(err instanceof Error ? err.message : String(err));
+          }
+        });
     });
     return () => {
-      unlistenPlayer?.();
-      unlistenAudio?.();
+      cancelled = true;
+      unlistenPlayer();
+      unlistenAudio();
     };
   }, []);
 
@@ -368,7 +418,17 @@ function YoutubePlayerSettingsSection() {
           onBlur={() => void save(values)}
         />
       </div>
-      {status ? <p className="muted">{status}</p> : null}
+      {devices.length === 0 ? (
+        <EmptyState
+          title="No playback devices"
+          description="Connect an output device to remember a YouTube player route."
+        />
+      ) : null}
+      {status ? (
+        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
+          {status}
+        </p>
+      ) : null}
     </section>
   );
 }
@@ -384,12 +444,25 @@ function ModuleSettingsSection({
   const [status, setStatus] = useState<string | null>(null);
 
   useEffect(() => {
-    void getModuleSettings(module.id).then((stored) => {
-      const defaults = Object.fromEntries(
-        (schema?.fields ?? []).map((field) => [field.key, field.default]),
-      );
-      setValues({ ...defaults, ...stored });
-    });
+    let cancelled = false;
+    void getModuleSettings(module.id)
+      .then((stored) => {
+        if (cancelled) {
+          return;
+        }
+        const defaults = Object.fromEntries(
+          (schema?.fields ?? []).map((field) => [field.key, field.default]),
+        );
+        setValues({ ...defaults, ...stored });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setStatus(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [module.id, schema]);
 
   async function save(next: Record<string, unknown>) {
@@ -436,7 +509,11 @@ function ModuleSettingsSection({
           )}
         </div>
       ))}
-      {status ? <p className="muted">{status}</p> : null}
+      {status ? (
+        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
+          {status}
+        </p>
+      ) : null}
     </section>
   );
 }

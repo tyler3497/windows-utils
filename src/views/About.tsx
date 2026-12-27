@@ -53,9 +53,31 @@ export function About({
       <section className="card stack">
         <div className="row">
           <h2>Updates</h2>
-          <span className="pill">{updateStatusLabel(updateStatus)}</span>
+          <span
+            className={`pill ${
+              updateStatus?.status === "error"
+                ? "warn"
+                : updateStatus?.status === "upToDate" || updateStatus?.status === "updateAvailable"
+                  ? "ok"
+                  : ""
+            }`}
+          >
+            {updateStatusLabel(updateStatus)}
+          </span>
         </div>
         <p className="muted">{updateStatusMessage(updateStatus)}</p>
+        {updateStatus?.status === "error" && updateStatus.offline ? (
+          <p className="muted">
+            The hub is offline. Check the network connection, then try again. Installed settings stay
+            on this PC.
+          </p>
+        ) : null}
+        {updateStatus?.status === "unconfigured" ? (
+          <p className="muted">
+            After the first signed GitHub Release is published, this page can install updates without
+            replacing saved settings.
+          </p>
+        ) : null}
         <div>
           <button className="btn" type="button" onClick={onCheckUpdates} disabled={checkingUpdates}>
             {checkingUpdates ? "Checking…" : "Check for updates"}

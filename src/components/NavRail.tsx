@@ -3,6 +3,7 @@ import type { AppRoute, ModuleInfo } from "../types";
 interface NavRailProps {
   route: AppRoute;
   modules: ModuleInfo[];
+  favoriteIds: string[];
   onNavigate: (route: AppRoute) => void;
 }
 
@@ -12,17 +13,23 @@ const CORE_ITEMS: { route: AppRoute; label: string; icon: string }[] = [
   { route: "about", label: "About", icon: "ℹ" },
 ];
 
-function moduleIcon(icon: string): string {
+export function moduleIcon(icon: string): string {
   if (icon === "speaker") return "♪";
   if (icon === "play") return "▶";
   return "▣";
 }
 
-export function NavRail({ route, modules, onNavigate }: NavRailProps) {
+export function NavRail({ route, modules, favoriteIds, onNavigate }: NavRailProps) {
+  const favorites = favoriteIds
+    .map((id) => modules.find((module) => module.id === id))
+    .filter((module): module is ModuleInfo => Boolean(module));
+
   return (
     <aside className="nav-rail">
       <div className="nav-brand">
-        <div className="nav-mark">WU</div>
+        <div className="nav-mark" aria-hidden="true">
+          WU
+        </div>
         <div>
           <strong>Windows Utils</strong>
           <div className="muted" style={{ fontSize: 12 }}>
@@ -31,44 +38,85 @@ export function NavRail({ route, modules, onNavigate }: NavRailProps) {
         </div>
       </div>
 
-      <div className="stack" style={{ gap: 4 }}>
+      <nav className="stack" style={{ gap: 4 }} aria-label="Hub">
         <div className="nav-section-label">Hub</div>
         {CORE_ITEMS.map((item) => (
           <button
             key={item.route}
             type="button"
             className={`nav-item ${route === item.route ? "active" : ""}`}
+            aria-current={route === item.route ? "page" : undefined}
             onClick={() => onNavigate(item.route)}
           >
-            <span className="nav-icon">{item.icon}</span>
+            <span className="nav-icon" aria-hidden="true">
+              {item.icon}
+            </span>
             {item.label}
           </button>
         ))}
-      </div>
+      </nav>
 
-      <div className="stack" style={{ gap: 4 }}>
+      {favorites.length > 0 ? (
+        <nav className="stack" style={{ gap: 4 }} aria-label="Favorite modules">
+          <div className="nav-section-label">Favorites</div>
+          {favorites.map((module) => (
+            <ModuleNavButton
+              key={`fav-${module.id}`}
+              module={module}
+              route={route}
+              onNavigate={onNavigate}
+            />
+          ))}
+        </nav>
+      ) : null}
+
+      <nav className="stack" style={{ gap: 4 }} aria-label="Modules">
         <div className="nav-section-label">Modules</div>
         {modules.length === 0 ? (
           <div className="muted" style={{ padding: "6px 10px" }}>
             No modules registered
           </div>
         ) : (
-          modules.map((module) => {
-            const moduleRoute = `module:${module.id}` as AppRoute;
-            return (
-              <button
-                key={module.id}
-                type="button"
-                className={`nav-item ${route === moduleRoute ? "active" : ""}`}
-                onClick={() => onNavigate(moduleRoute)}
-              >
-                <span className="nav-icon">{moduleIcon(module.icon)}</span>
-                {module.name}
-              </button>
-            );
-          })
+          modules.map((module) => (
+            <ModuleNavButton
+              key={module.id}
+              module={module}
+              route={route}
+              onNavigate={onNavigate}
+            />
+          ))
         )}
-      </div>
+      </nav>
     </aside>
+  );
+}
+
+function ModuleNavButton({
+  module,
+  route,
+  onNavigate,
+}: {
+  module: ModuleInfo;
+  route: AppRoute;
+  onNavigate: (route: AppRoute) => void;
+}) {
+  const moduleRoute = `module:${module.id}` as AppRoute;
+  return (
+    <button
+      type="button"
+      className={`nav-item ${route === moduleRoute ? "active" : ""}`}
+      aria-current={route === moduleRoute ? "page" : undefined}
+      onClick={() => onNavigate(moduleRoute)}
+    >
+      <span className="nav-icon" aria-hidden="true">
+        {moduleIcon(module.icon)}
+      </span>
+      <span className="nav-item-label">{module.name}</span>
+      {!module.initialized ? (
+        <span className="pill warn" title={module.error ?? "Unavailable"}>
+          Off
+        </span>
+      ) : null}
+    </button>
   );
 }

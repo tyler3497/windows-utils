@@ -34,12 +34,6 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] System tray menu for switch / Device A / Device B / open / exit
 - [x] Minimize to tray and start minimized window lifetime handling
 
-Manual checks that still need physical hardware:
-
-- Unplug and replug a USB headset or DAC and confirm the UI, tray, and fallback path update without restarting
-- Confirm the global shortcut toggles A/B while the window is hidden in the tray
-- Confirm a conflicting shortcut shows a clear error and does not crash the app
-
 ## Phase 3 — YouTube Player
 
 - [x] Embed playback with the official YouTube IFrame Player API
@@ -50,13 +44,6 @@ Manual checks that still need physical hardware:
 - [x] Fall back and notify the UI when the remembered device disconnects
 - [x] Replace the Phase 1 mock router in the host
 - [x] Fluent player UI with transport controls, seek bar, and output selector
-
-Manual checks that still need two physical outputs:
-
-- Bind the player to headphones while speakers remain the Windows default
-- Confirm Audio Switcher default-device changes do not move the player
-- Unplug the player device and confirm fallback playback plus the UI banner
-- Restart the hub and confirm the remembered output and volume return
 
 ## Phase 4 — Updates
 
@@ -69,13 +56,51 @@ Manual checks that still need two physical outputs:
 - [x] GitHub Actions release workflow for signed NSIS/MSI installers and `latest.json`
 - [x] In-app update banner with download progress and Install & Restart
 
-Before the first signed release, Tyler still needs to generate the updater keypair and add the GitHub secrets. Follow [RELEASING.md](RELEASING.md).
-
-## Phase 5 — Desktop integration and polish
+## Phase 5 — Polish, reliability, and documentation
 
 - [x] Launch at Windows startup
 - [x] System tray icon, minimize to tray, start minimized
-- [ ] Installer packaging and icons
-- [ ] Accessibility and keyboard navigation pass
-- [ ] Crash diagnostics and log export
-- [ ] Additional modules using the same registration path
+- [x] NSIS/MSI installer packaging and icons from Phase 4
+- [x] Fluent consistency, focus rings, keyboard navigation, and empty/error/offline states
+- [x] Dashboard favorites and recently used modules persisted in SQLite
+- [x] Runtime unwrap/expect audit, structured shutdown, and frontend listener cleanup
+- [x] README, architecture, releasing, and adding-a-module documentation
+- [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
+- [ ] Optional later: crash diagnostics UI and log export
+
+## On-device verification for Tyler
+
+These checks need a real Windows desktop with audio hardware. They are not covered by CI.
+
+### Audio Switcher
+
+- [ ] Unplug and replug a USB headset or DAC and confirm the UI, tray, and fallback path update without restarting
+- [ ] Confirm the global shortcut toggles A/B while the window is hidden in the tray
+- [ ] Confirm a conflicting shortcut shows a clear error and does not crash the app
+
+### YouTube Player
+
+- [ ] Bind the player to headphones while speakers remain the Windows default
+- [ ] Confirm Audio Switcher default-device changes do not move the player
+- [ ] Unplug the player device and confirm fallback playback plus the UI banner
+- [ ] Restart the hub and confirm the remembered output and volume return
+
+### Hub polish
+
+- [ ] Toggle light and dark themes and confirm Dashboard, Audio Switcher, YouTube Player, Settings, About, and the update banner remain readable
+- [ ] Star a module, open another module, restart the app, and confirm favorites and recently used survive
+- [ ] Tab through navigation, Dashboard actions, Settings controls, and the update banner and confirm a visible focus ring
+- [ ] Exit from the tray and confirm the process ends without leaving a stuck shortcut or tray icon
+
+## `v0.1.0` release checklist
+
+Complete [RELEASING.md](RELEASING.md) in this order:
+
+- [ ] Generate the Tauri updater keypair on a trusted machine
+- [ ] Paste the public key into `src-tauri/tauri.conf.json` and commit that change
+- [ ] Add `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` GitHub Actions secrets
+- [ ] Confirm `package.json`, workspace `Cargo.toml`, and `tauri.conf.json` all read `0.1.0`
+- [ ] Tag and push `v0.1.0`
+- [ ] Confirm the GitHub Release contains NSIS, MSI, `.sig` files, and `latest.json`
+- [ ] Install the build, open About, and confirm **Check for updates** no longer reports that signing is unconfigured
+- [ ] Confirm `%APPDATA%\WindowsUtils\settings.db` still holds theme, devices, favorites, and update preferences after install

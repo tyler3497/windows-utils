@@ -8,6 +8,12 @@ use tracing::{info, warn};
 use crate::state::{AppState, ShortcutStatus};
 use crate::tray;
 
+pub fn unregister_all(app: &AppHandle) {
+    if let Err(err) = app.global_shortcut().unregister_all() {
+        warn!(error = %err, "failed to unregister global shortcuts on exit");
+    }
+}
+
 pub fn apply_from_settings(app: &AppHandle, settings: &AudioSwitcherSettings) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
