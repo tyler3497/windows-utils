@@ -1,0 +1,41 @@
+use serde::Serialize;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandError {
+    pub message: String,
+}
+
+impl CommandError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<windows_utils_core::CoreError> for CommandError {
+    fn from(value: windows_utils_core::CoreError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+impl From<module_api::ModuleError> for CommandError {
+    fn from(value: module_api::ModuleError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+impl From<youtube_service::YoutubeUrlError> for CommandError {
+    fn from(value: youtube_service::YoutubeUrlError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+pub type CommandResult<T> = Result<T, CommandError>;

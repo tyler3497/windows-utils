@@ -1,0 +1,15 @@
+[package]
+name = "youtube-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "YouTube URL parsing and process audio routing contract"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+parking_lot = { workspace = true }
