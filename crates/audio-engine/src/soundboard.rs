@@ -796,6 +796,19 @@ impl SoundboardEngine {
         self.last_error.lock().clone()
     }
 
+    pub fn recover_output(&self) -> EngineResult<()> {
+        if !self.direct_output.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if !self.started.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        if self.active.lock().is_some() {
+            return Ok(());
+        }
+        self.start_stream()
+    }
+
     pub fn shutdown(&self) {
         let _ = self.stop_all();
         self.stop_stream();
@@ -876,7 +889,8 @@ impl SoundboardEngine {
                     if let Some(callback) = callback.lock().as_ref() {
                         callback(shared.snapshot());
                     }
-                    thread::sleep(Duration::from_millis(30));
+                    let idle = shared.snapshot().active_voice_count == 0;
+                    thread::sleep(Duration::from_millis(if idle { 150 } else { 30 }));
                 }
             }) {
             Ok(handle) => *watcher = Some(handle),

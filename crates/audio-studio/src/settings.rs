@@ -14,6 +14,7 @@ pub struct AudioStudioSettings {
     pub save_replay_hotkey: String,
     pub save_replay_hotkey_enabled: bool,
     pub auto_open_editor_on_save: bool,
+    pub default_export_format: String,
 }
 
 impl Default for AudioStudioSettings {
@@ -27,6 +28,7 @@ impl Default for AudioStudioSettings {
             save_replay_hotkey: "Ctrl+Alt+R".into(),
             save_replay_hotkey_enabled: true,
             auto_open_editor_on_save: false,
+            default_export_format: "wav".into(),
         }
     }
 }
@@ -72,6 +74,12 @@ impl AudioStudioSettings {
                 .get("autoOpenEditorOnSave")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.auto_open_editor_on_save),
+            default_export_format: value
+                .get("defaultExportFormat")
+                .and_then(Value::as_str)
+                .filter(|format| matches!(*format, "wav" | "ogg"))
+                .unwrap_or(&defaults.default_export_format)
+                .to_string(),
         }
     }
 

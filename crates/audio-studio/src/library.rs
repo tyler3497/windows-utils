@@ -128,6 +128,21 @@ const MIGRATIONS: &[(u32, &str)] = &[
     ) VALUES (1, 0, NULL, NULL, 'matchDevice');
     "#,
     ),
+    (
+        5,
+        r#"
+    CREATE TABLE IF NOT EXISTS ui_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO ui_state (key, value)
+    VALUES (
+        'compactSoundboardWindow',
+        '{"x":null,"y":null,"width":420,"height":560,"visible":false}'
+    );
+    "#,
+    ),
 ];
 
 /// Persisted clip metadata plus computed missing-file status.
@@ -149,6 +164,31 @@ pub struct ClipRecord {
     pub updated_at: String,
     pub edit_recipe: EditRecipe,
     pub missing: bool,
+    #[serde(default)]
+    pub rendered_duration_seconds: f32,
+}
+
+/// Remembered compact soundboard window geometry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompactSoundboardWindow {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: u32,
+    pub height: u32,
+    pub visible: bool,
+}
+
+impl Default for CompactSoundboardWindow {
+    fn default() -> Self {
+        Self {
+            x: None,
+            y: None,
+            width: 420,
+            height: 560,
+            visible: false,
+        }
+    }
 }
 
 /// Dedicated SQLite library. `settings.db` is never opened here.
@@ -818,6 +858,37 @@ impl ClipLibrary {
         Ok(value as i32)
     }
 
+    pub fn compact_soundboard_window(&self) -> StudioResult<CompactSoundboardWindow> {
+        let conn = self.conn.lock();
+        let value: Option<String> = conn
+            .query_row(
+                "SELECT value FROM ui_state WHERE key = 'compactSoundboardWindow'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(sqlite_err)?;
+        Ok(value
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn save_compact_soundboard_window(
+        &self,
+        window: &CompactSoundboardWindow,
+    ) -> StudioResult<()> {
+        let json =
+            serde_json::to_string(window).map_err(|err| StudioError::Message(err.to_string()))?;
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO ui_state (key, value) VALUES ('compactSoundboardWindow', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![json],
+        )
+        .map_err(sqlite_err)?;
+        Ok(())
+    }
+
     pub fn find_by_original(&self, original_path: &str) -> StudioResult<Option<ClipRecord>> {
         let conn = self.conn.lock();
         conn.query_row(
@@ -907,6 +978,7 @@ pub fn clip_from_wav(
         updated_at: now,
         edit_recipe: EditRecipe::default(),
         missing: !path.exists(),
+        rendered_duration_seconds: duration_seconds,
     })
 }
 
@@ -929,11 +1001,14 @@ fn row_to_clip(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClipRecord> {
         updated_at: row.get(12)?,
         edit_recipe,
         missing: false,
+        rendered_duration_seconds: 0.0,
     })
 }
 
 fn with_missing(mut clip: ClipRecord) -> ClipRecord {
     clip.missing = !Path::new(&clip.original_path).exists();
+    clip.rendered_duration_seconds =
+        crate::edit::rendered_duration_for_recipe(&clip.edit_recipe, clip.duration_seconds);
     clip
 }
 
@@ -1158,6 +1233,50 @@ mod tests {
         library.save_virtual_mic_settings(&virtual_mic).unwrap();
         let again = library.virtual_mic_settings().unwrap();
         assert_eq!(again, virtual_mic);
+    }
+
+    #[test]
+    fn migration_five_is_idempotent_and_persists_speed_pitch_recipe() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("audio-library.db");
+        let wav = dir.path().join("clip.wav");
+        let clip_id;
+        {
+            let library = ClipLibrary::open(&db_path).unwrap();
+            let mut clip = sample_clip(&wav);
+            clip_id = clip.id.clone();
+            clip.edit_recipe.speed = 1.5;
+            clip.edit_recipe.preserve_pitch = false;
+            clip.edit_recipe.pitch_semitones = -2.0;
+            clip.edit_recipe.pitch_cents = 15.0;
+            clip.edit_recipe.gain = 0.7;
+            library.insert(&clip).unwrap();
+            library
+                .save_compact_soundboard_window(&CompactSoundboardWindow {
+                    x: Some(40),
+                    y: Some(80),
+                    width: 400,
+                    height: 520,
+                    visible: true,
+                })
+                .unwrap();
+            library.flush().unwrap();
+        }
+
+        let library = ClipLibrary::open(&db_path).unwrap();
+        let loaded = library.get(&clip_id).unwrap();
+        assert!((loaded.edit_recipe.speed - 1.5).abs() < f32::EPSILON);
+        assert!(!loaded.edit_recipe.preserve_pitch);
+        assert!((loaded.edit_recipe.pitch_semitones + 2.0).abs() < f32::EPSILON);
+        assert!((loaded.edit_recipe.pitch_cents - 15.0).abs() < f32::EPSILON);
+        assert!((loaded.edit_recipe.gain - 0.7).abs() < f32::EPSILON);
+        let window = library.compact_soundboard_window().unwrap();
+        assert_eq!(window.x, Some(40));
+        assert_eq!(window.width, 400);
+        assert!(window.visible);
+        let again = ClipLibrary::open(&db_path).unwrap();
+        assert_eq!(again.compact_soundboard_window().unwrap(), window);
+        assert_eq!(again.get(&clip_id).unwrap().edit_recipe, loaded.edit_recipe);
     }
 
     #[test]

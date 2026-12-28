@@ -21,6 +21,7 @@ import {
   getSoundboardState,
   updateAudioClipMeta,
   updateAudioClipRecipe,
+  normalizeAudioClipGain,
 } from "../../lib/ipc";
 import type { SoundboardPage } from "../../types";
 import { subscribeSafely } from "../../lib/subscribe";
@@ -49,6 +50,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
   const [newCategory, setNewCategory] = useState("");
   const [soundboardPages, setSoundboardPages] = useState<SoundboardPage[]>([]);
   const [soundboardPageId, setSoundboardPageId] = useState("");
+  const previewTimer = useMemo(() => ({ current: 0 as number | undefined }), []);
 
   const selected = state?.selected ?? null;
   const refresh = useCallback(async () => {
@@ -57,7 +59,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
       setState(next);
       setError(next.lastError);
       if (next.selected) {
-        setDraftRecipe(next.selected.editRecipe);
+        setDraftRecipe({ ...DEFAULT_EDIT_RECIPE, ...next.selected.editRecipe });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -85,7 +87,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
       .then((next) => {
         setState(next);
         if (next.selected) {
-          setDraftRecipe(next.selected.editRecipe);
+          setDraftRecipe({ ...DEFAULT_EDIT_RECIPE, ...next.selected.editRecipe });
         }
       })
       .catch((err: unknown) => {
@@ -125,7 +127,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
       return;
     }
     setViewStart(0);
-    setViewEnd(Math.max(0.05, selected.durationSeconds));
+    setViewEnd(Math.max(0.05, selected.renderedDurationSeconds || selected.durationSeconds));
     setSelectionStart(null);
     setSelectionEnd(null);
     setPlayhead(0);
@@ -139,7 +141,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
       setState(next);
       setNotice(next.lastNotice);
       if (next.selected) {
-        setDraftRecipe(next.selected.editRecipe);
+        setDraftRecipe({ ...DEFAULT_EDIT_RECIPE, ...next.selected.editRecipe });
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -155,6 +157,22 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
     setDraftRecipe(next);
     await run(() => updateAudioClipRecipe(selected.id, next));
   }
+
+  function previewRecipe(next: EditRecipe) {
+    setDraftRecipe(next);
+    if (!selected || selected.missing) {
+      return;
+    }
+    window.clearTimeout(previewTimer.current);
+    previewTimer.current = window.setTimeout(() => {
+      void applyRecipe(next);
+    }, 180);
+  }
+
+  const renderedDuration = selected
+    ? selected.renderedDurationSeconds || selected.durationSeconds
+    : 0;
+  const gainDb = draftRecipe.gain <= 0.000001 ? -60 : 20 * Math.log10(draftRecipe.gain);
 
   const hasSelection =
     selectionStart != null && selectionEnd != null && selectionEnd - selectionStart > 0.005;
@@ -216,7 +234,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                 <div>
                   <strong>{clip.name}</strong>
                   <div className="muted">
-                    {clip.durationSeconds.toFixed(1)}s
+                    {(clip.renderedDurationSeconds || clip.durationSeconds).toFixed(1)}s
                     {clip.category ? ` · ${clip.category}` : ""}
                     {clip.missing ? " · missing" : ""}
                   </div>
@@ -261,9 +279,9 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                 <>
                   <WaveformCanvas
                     peaks={peaks}
-                    durationSeconds={selected.durationSeconds}
+                    durationSeconds={renderedDuration}
                     viewStart={viewStart}
-                    viewEnd={Math.min(selected.durationSeconds, viewEnd)}
+                    viewEnd={Math.min(renderedDuration, viewEnd)}
                     playhead={playhead}
                     selectionStart={selectionStart}
                     selectionEnd={selectionEnd}
@@ -280,7 +298,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   <div className="row">
                     <span className="muted">
                       {formatTime(selectionStart ?? 0)} –{" "}
-                    {formatTime(selectionEnd ?? selected.durationSeconds)}
+                    {formatTime(selectionEnd ?? renderedDuration)}
                     </span>
                     <span className="muted">Playhead {formatTime(playhead)}</span>
                   </div>
@@ -292,7 +310,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                         const span = Math.max(0.05, (viewEnd - viewStart) / 2);
                         const center = (viewStart + viewEnd) / 2;
                         setViewStart(Math.max(0, center - span / 2));
-                        setViewEnd(Math.min(selected.durationSeconds, center + span / 2));
+                        setViewEnd(Math.min(renderedDuration, center + span / 2));
                       }}
                     >
                       Zoom in
@@ -302,12 +320,12 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                       type="button"
                       onClick={() => {
                         const span = Math.min(
-                          selected.durationSeconds,
+                          renderedDuration,
                           Math.max(0.05, (viewEnd - viewStart) * 2),
                         );
                         const center = (viewStart + viewEnd) / 2;
                         setViewStart(Math.max(0, center - span / 2));
-                        setViewEnd(Math.min(selected.durationSeconds, center + span / 2));
+                        setViewEnd(Math.min(renderedDuration, center + span / 2));
                       }}
                     >
                       Zoom out
@@ -318,7 +336,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                       onClick={() => {
                         const span = viewEnd - viewStart;
                         setViewStart(Math.max(0, viewStart - span * 0.5));
-                        setViewEnd(Math.min(selected.durationSeconds, viewStart - span * 0.5 + span));
+                        setViewEnd(Math.min(renderedDuration, viewStart - span * 0.5 + span));
                       }}
                     >
                       Scroll left
@@ -329,11 +347,11 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                       onClick={() => {
                         const span = viewEnd - viewStart;
                         const nextStart = Math.min(
-                          Math.max(0, selected.durationSeconds - span),
+                          Math.max(0, renderedDuration - span),
                           viewStart + span * 0.5,
                         );
                         setViewStart(nextStart);
-                        setViewEnd(Math.min(selected.durationSeconds, nextStart + span));
+                        setViewEnd(Math.min(renderedDuration, nextStart + span));
                       }}
                     >
                       Scroll right
@@ -406,7 +424,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   type="button"
                   disabled={selected.missing || busy}
                   onClick={() =>
-                    void run(() => splitAudioClip(selected.id, playhead || selected.durationSeconds / 2))
+                    void run(() => splitAudioClip(selected.id, playhead || renderedDuration / 2))
                   }
                 >
                   Split clip
@@ -421,25 +439,55 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                 </button>
               </div>
               <div className="field">
-                <label htmlFor="clip-gain">Volume ({Math.round(draftRecipe.gain * 100)}%)</label>
-                <input
-                  id="clip-gain"
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.01}
-                  value={draftRecipe.gain}
-                  disabled={selected.missing}
-                  onChange={(event) =>
-                    setDraftRecipe({ ...draftRecipe, gain: Number(event.target.value) })
-                  }
-                  onMouseUp={(event) =>
-                    void applyRecipe({
-                      ...draftRecipe,
-                      gain: Number((event.target as HTMLInputElement).value),
-                    })
-                  }
-                />
+                <label htmlFor="clip-gain">Volume ({gainDb.toFixed(1)} dB)</label>
+                <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
+                  <input
+                    id="clip-gain"
+                    type="range"
+                    min={-60}
+                    max={12}
+                    step={0.1}
+                    value={gainDb}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({
+                        ...draftRecipe,
+                        gain: dbToGain(Number(event.target.value)),
+                      })
+                    }
+                  />
+                  <input
+                    aria-label="Volume in decibels"
+                    type="number"
+                    min={-60}
+                    max={12}
+                    step={0.1}
+                    value={Number(gainDb.toFixed(1))}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({
+                        ...draftRecipe,
+                        gain: dbToGain(Number(event.target.value)),
+                      })
+                    }
+                  />
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={selected.missing || busy}
+                    onClick={() => void applyRecipe({ ...draftRecipe, gain: 1 })}
+                  >
+                    Reset
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={selected.missing || busy}
+                    onClick={() => void run(() => normalizeAudioClipGain(selected.id))}
+                  >
+                    Peak normalize
+                  </button>
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="clip-fade-in">Fade-in ({draftRecipe.fadeInSeconds.toFixed(2)}s)</label>
@@ -485,6 +533,131 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   }
                 />
               </div>
+            </section>
+
+            <section className="card stack">
+              <h2>Speed, pitch, and timing</h2>
+              <p className="muted">
+                These adjustments stay non-destructive. Preview, save, export, and the soundboard all
+                use the rendered result. Waveform duration follows the adjusted render.
+              </p>
+              <div className="field">
+                <label htmlFor="clip-speed">Speed ({draftRecipe.speed.toFixed(2)}×)</label>
+                <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
+                  <input
+                    id="clip-speed"
+                    type="range"
+                    min={0.5}
+                    max={2}
+                    step={0.01}
+                    value={draftRecipe.speed}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({ ...draftRecipe, speed: Number(event.target.value) })
+                    }
+                  />
+                  <input
+                    aria-label="Speed multiplier"
+                    type="number"
+                    min={0.5}
+                    max={2}
+                    step={0.01}
+                    value={draftRecipe.speed}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({ ...draftRecipe, speed: Number(event.target.value) })
+                    }
+                  />
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={selected.missing || busy}
+                    onClick={() => void applyRecipe({ ...draftRecipe, speed: 1 })}
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+              <div className="row">
+                <div>
+                  <strong>Preserve pitch</strong>
+                  <div className="muted">
+                    On: time-stretch without changing pitch. Off: varispeed, so pitch follows speed.
+                  </div>
+                </div>
+                <label className="row" style={{ gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={draftRecipe.preservePitch}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      void applyRecipe({ ...draftRecipe, preservePitch: event.target.checked })
+                    }
+                  />
+                  Preserve pitch
+                </label>
+              </div>
+              <div className="field">
+                <label htmlFor="clip-pitch">
+                  Pitch ({draftRecipe.pitchSemitones.toFixed(0)} st, {draftRecipe.pitchCents.toFixed(0)}{" "}
+                  cents)
+                </label>
+                <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
+                  <input
+                    id="clip-pitch"
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={draftRecipe.pitchSemitones}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({
+                        ...draftRecipe,
+                        pitchSemitones: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <input
+                    aria-label="Pitch semitones"
+                    type="number"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={draftRecipe.pitchSemitones}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({
+                        ...draftRecipe,
+                        pitchSemitones: Number(event.target.value),
+                      })
+                    }
+                  />
+                  <input
+                    aria-label="Pitch cents"
+                    type="number"
+                    min={-100}
+                    max={100}
+                    step={1}
+                    value={draftRecipe.pitchCents}
+                    disabled={selected.missing}
+                    onChange={(event) =>
+                      previewRecipe({ ...draftRecipe, pitchCents: Number(event.target.value) })
+                    }
+                  />
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={selected.missing || busy}
+                    onClick={() =>
+                      void applyRecipe({ ...draftRecipe, pitchSemitones: 0, pitchCents: 0 })
+                    }
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+              <p className="muted">Rendered duration {renderedDuration.toFixed(2)}s</p>
             </section>
 
             <ClipMetaForm
@@ -685,4 +858,11 @@ function ClipMetaForm({
       </div>
     </section>
   );
+}
+
+function dbToGain(db: number): number {
+  if (db <= -60) {
+    return 0;
+  }
+  return Math.min(4, Math.max(0, 10 ** (db / 20)));
 }

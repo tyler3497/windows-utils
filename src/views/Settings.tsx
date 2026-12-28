@@ -548,6 +548,17 @@ function AudioStudioSettingsSection() {
         checked={Boolean(values.autoOpenEditorOnSave ?? false)}
         onChange={(autoOpenEditorOnSave) => void save({ ...values, autoOpenEditorOnSave })}
       />
+      <div className="field">
+        <label htmlFor="studio-settings-export">Default export format</label>
+        <select
+          id="studio-settings-export"
+          value={String(values.defaultExportFormat ?? "wav")}
+          onChange={(event) => void save({ ...values, defaultExportFormat: event.target.value })}
+        >
+          <option value="wav">WAV</option>
+          <option value="ogg">OGG</option>
+        </select>
+      </div>
       {status ? (
         <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
           {status}

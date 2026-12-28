@@ -1,6 +1,6 @@
 //! Soundboard pages, buttons, settings, and playback control.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use audio_engine::{
@@ -96,14 +96,76 @@ pub struct SoundboardButtonDraft {
     pub sort_order: Option<i32>,
 }
 
+const PCM_CACHE_MAX_ENTRIES: usize = 24;
+const PCM_CACHE_MAX_SAMPLES: usize = 48_000 * 2 * 60 * 8; // ~8 minutes of stereo 48 kHz
+
 #[derive(Default)]
 pub(crate) struct PcmCache {
     entries: HashMap<String, CachedPcm>,
+    order: VecDeque<String>,
+    sample_count: usize,
 }
 
 struct CachedPcm {
     stamp: String,
     samples: Arc<Vec<f32>>,
+}
+
+impl PcmCache {
+    fn get(&mut self, clip_id: &str, stamp: &str) -> Option<Arc<Vec<f32>>> {
+        let hit = self
+            .entries
+            .get(clip_id)
+            .filter(|cached| cached.stamp == stamp)
+            .map(|cached| cached.samples.clone());
+        if hit.is_some() {
+            self.touch(clip_id);
+        }
+        hit
+    }
+
+    fn insert(&mut self, clip_id: String, stamp: String, samples: Arc<Vec<f32>>) {
+        if let Some(previous) = self.entries.remove(&clip_id) {
+            self.sample_count = self.sample_count.saturating_sub(previous.samples.len());
+            self.order.retain(|id| id != &clip_id);
+        }
+        self.sample_count = self.sample_count.saturating_add(samples.len());
+        self.entries
+            .insert(clip_id.clone(), CachedPcm { stamp, samples });
+        self.order.push_back(clip_id);
+        self.evict();
+    }
+
+    fn remove(&mut self, clip_id: &str) {
+        if let Some(previous) = self.entries.remove(clip_id) {
+            self.sample_count = self.sample_count.saturating_sub(previous.samples.len());
+        }
+        self.order.retain(|id| id != clip_id);
+    }
+
+    fn touch(&mut self, clip_id: &str) {
+        self.order.retain(|id| id != clip_id);
+        self.order.push_back(clip_id.to_string());
+    }
+
+    fn evict(&mut self) {
+        while (self.entries.len() > PCM_CACHE_MAX_ENTRIES
+            || self.sample_count > PCM_CACHE_MAX_SAMPLES)
+            && self.order.len() > 1
+        {
+            if let Some(oldest) = self.order.pop_front() {
+                if let Some(previous) = self.entries.remove(&oldest) {
+                    self.sample_count = self.sample_count.saturating_sub(previous.samples.len());
+                }
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 impl AudioStudioController {
@@ -302,7 +364,7 @@ impl AudioStudioController {
         }
         if let Some(clip_id) = draft.clip_id {
             button.clip_id = clip_id;
-            self.pcm_cache.lock().entries.remove(&button.clip_id);
+            self.pcm_cache.lock().remove(&button.clip_id);
         }
         if draft.hotkey.is_some() {
             button.hotkey = empty_to_none(draft.hotkey);
@@ -476,7 +538,11 @@ impl AudioStudioController {
     }
 
     pub fn invalidate_clip_pcm(&self, clip_id: &str) {
-        self.pcm_cache.lock().entries.remove(clip_id);
+        self.pcm_cache.lock().remove(clip_id);
+    }
+
+    pub fn pcm_cache_len(&self) -> usize {
+        self.pcm_cache.lock().len()
     }
 
     pub(crate) fn apply_persisted_soundboard_settings(&self) -> StudioResult<()> {
@@ -494,20 +560,14 @@ impl AudioStudioController {
     }
 
     fn cached_clip_pcm(&self, clip: &crate::library::ClipRecord) -> StudioResult<Arc<Vec<f32>>> {
-        if let Some(cached) = self.pcm_cache.lock().entries.get(&clip.id) {
-            if cached.stamp == clip.updated_at {
-                return Ok(cached.samples.clone());
-            }
+        if let Some(cached) = self.pcm_cache.lock().get(&clip.id, &clip.updated_at) {
+            return Ok(cached);
         }
         let rendered = self.render_clip(clip)?;
         let samples = Arc::new(rendered);
-        self.pcm_cache.lock().entries.insert(
-            clip.id.clone(),
-            CachedPcm {
-                stamp: clip.updated_at.clone(),
-                samples: samples.clone(),
-            },
-        );
+        self.pcm_cache
+            .lock()
+            .insert(clip.id.clone(), clip.updated_at.clone(), samples.clone());
         Ok(samples)
     }
 }

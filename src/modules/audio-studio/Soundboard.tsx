@@ -20,6 +20,7 @@ import {
   subscribeSoundboardPlayback,
   updateSoundboardButton,
   updateSoundboardSettings,
+  openCompactSoundboard,
 } from "../../lib/ipc";
 import { subscribeSafely } from "../../lib/subscribe";
 import type {
@@ -130,6 +131,17 @@ export function Soundboard() {
             onClick={() => void run(() => stopAllSoundboard())}
           >
             Stop All
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() =>
+              void openCompactSoundboard().catch((err: unknown) =>
+                setError(err instanceof Error ? err.message : String(err)),
+              )
+            }
+          >
+            Open compact window
           </button>
         </div>
         <p className="muted">
