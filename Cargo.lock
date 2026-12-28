@@ -667,34 +667,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-profiles"
-version = "0.1.2"
-dependencies = [
- "chrono",
- "discord-profiles-service",
- "module-api",
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "tokio",
- "tracing",
- "windows-utils-core",
-]
-
-[[package]]
-name = "discord-profiles-service"
-version = "0.1.2"
-dependencies = [
- "parking_lot",
- "serde",
- "serde_json",
- "thiserror 2.0.24",
- "windows 0.61.3",
- "windows-core 0.61.2",
-]
-
-[[package]]
 name = "dispatch2"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4999,8 +4971,6 @@ dependencies = [
  "audio-service",
  "audio-switcher",
  "chrono",
- "discord-profiles",
- "discord-profiles-service",
  "module-api",
  "parking_lot",
  "reqwest 0.12.28",

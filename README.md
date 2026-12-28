@@ -2,7 +2,7 @@
 
 A modern, lightweight, modular Windows 10/11 desktop utility hub built with **Rust**, **Tauri 2**, **React**, **TypeScript**, and **Tailwind CSS**.
 
-The hub ships isolated modules for audio output switching, YouTube playback on a dedicated device, and an experimental Discord Input Profile feasibility probe. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
+The hub ships two isolated modules today: an audio output switcher and a YouTube player that can use a different playback device from the rest of Windows. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
 
 ## Features
 
@@ -11,7 +11,6 @@ The hub ships isolated modules for audio output switching, YouTube playback on a
 - Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
 - Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
 - YouTube Player: official IFrame playback with independent per-process output routing
-- Discord Voice Profiles (Experimental): Stage 1 detection, RegisterHotKey shortcuts, UI Automation inspection, RPC probe, and focus-preservation diagnostics. Input Profile switching stays disabled until a safe method is verified.
 - System tray, minimize-to-tray, start minimized, and launch at Windows startup
 - Signed GitHub Releases updater with stable and preview channels
 - Module isolation: a failed backend module or frontend view does not take down the rest of the hub
@@ -29,12 +28,9 @@ windows-utils/
     audio-switcher/         Module 1: audio device switcher
     youtube-service/        YouTube URL parsing + ProcessAudioRouter mock and Windows backend
     youtube-player/         Module 2: YouTube player with independent output routing
-    discord-profiles-service/ Discord detection, UIA inspection, RPC probe, hotkeys
-    discord-profiles/       Module 3: experimental Discord Input Profile feasibility
   docs/
     ARCHITECTURE.md
     ADDING_A_MODULE.md
-    DISCORD_INPUT_PROFILES.md
     RELEASING.md
     TODO.md
   .github/workflows/
@@ -100,7 +96,6 @@ The first signed release also needs a generated updater keypair. Until that publ
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Workspace layout, module isolation, audio routing, updater, IPC |
 | [docs/ADDING_A_MODULE.md](docs/ADDING_A_MODULE.md) | Add a Rust + React module so it appears in navigation, Dashboard, and Settings |
-| [docs/DISCORD_INPUT_PROFILES.md](docs/DISCORD_INPUT_PROFILES.md) | Stage 1 Discord Input Profile feasibility findings and safety rules |
 | [docs/RELEASING.md](docs/RELEASING.md) | Signing keys, `v0.1.0` tag, and in-app update verification |
 | [docs/TODO.md](docs/TODO.md) | Phased checklist and remaining on-device checks |
 

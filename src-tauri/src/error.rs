@@ -62,10 +62,4 @@ impl From<youtube_service::RouterError> for CommandError {
     }
 }
 
-impl From<discord_profiles::ProfileError> for CommandError {
-    fn from(value: discord_profiles::ProfileError) -> Self {
-        Self::new(value.to_string())
-    }
-}
-
 pub type CommandResult<T> = Result<T, CommandError>;

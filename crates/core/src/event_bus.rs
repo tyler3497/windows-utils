@@ -19,7 +19,6 @@ pub enum HubEvent {
     AudioDefaultDeviceChanged { device_id: String },
     AudioSwitcherChanged,
     YoutubePlayerChanged,
-    DiscordProfilesChanged,
 }
 
 /// Cloneable broadcast bus used by the host and modules.

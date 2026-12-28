@@ -13,9 +13,6 @@ import {
   type ModuleCatalog,
   type ModuleInfo,
   DEFAULT_YOUTUBE_PLAYER_SETTINGS,
-  DEFAULT_DISCORD_PROFILES_SETTINGS,
-  type DiagnosticLogEntry,
-  type DiscordProfilesState,
   type ThemePreference,
   type UpdateCheckResult,
   type UpdateProgress,
@@ -43,17 +40,6 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     icon: "play",
     version: "0.1.2",
     capabilities: ["settings", "processAudioRouting", "embeddedPlayback"],
-    initialized: true,
-    error: null,
-  },
-  {
-    id: "discord-profiles",
-    name: "Discord Voice Profiles (Experimental)",
-    description:
-      "Investigate whether Discord Input Profile can be switched in the background without interfering with a game.",
-    icon: "mic",
-    version: "0.1.2",
-    capabilities: ["settings", "globalShortcut"],
     initialized: true,
     error: null,
   },
@@ -117,38 +103,6 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
       },
     ],
   },
-  "discord-profiles": {
-    fields: [
-      {
-        key: "voiceIsolationHotkey",
-        label: "Voice Isolation shortcut",
-        description: "Global hotkey that requests Discord's Voice Isolation Input Profile.",
-        kind: "shortcut",
-        default: "Ctrl+Alt+F9",
-      },
-      {
-        key: "studioHotkey",
-        label: "Studio shortcut",
-        description: "Global hotkey that requests Discord's Studio Input Profile.",
-        kind: "shortcut",
-        default: "Ctrl+Alt+F10",
-      },
-      {
-        key: "hotkeysEnabled",
-        label: "Enable global hotkeys",
-        description: "Turn Discord profile hotkeys on or off without restarting.",
-        kind: "boolean",
-        default: true,
-      },
-      {
-        key: "selectedBackend",
-        label: "Automation backend",
-        description: "Isolated backend used for inspection. Stage 1 defaults to Windows UI Automation.",
-        kind: "string",
-        default: "windows-uia",
-      },
-    ],
-  },
 };
 
 const PREVIEW_DEVICES: AudioDevice[] = [
@@ -167,8 +121,6 @@ const memoryModuleSettings: Record<string, Record<string, unknown>> = {};
 let previewDevices: AudioDevice[] = PREVIEW_DEVICES.map((device) => ({ ...device }));
 const previewListeners = new Set<(state: AudioSwitcherState) => void>();
 const previewYoutubeListeners = new Set<(state: YoutubePlayerState) => void>();
-const previewDiscordListeners = new Set<(state: DiscordProfilesState) => void>();
-let previewDiscordLogs: DiagnosticLogEntry[] = [];
 let previewYoutubeBoundId: string | null = "preview-speakers";
 let previewYoutubeNotice: string | null = null;
 
@@ -286,9 +238,6 @@ export async function setModuleSettings(
         previewYoutubeBoundId = remembered;
       }
       emitPreviewYoutubeState();
-    }
-    if (moduleId === "discord-profiles") {
-      emitPreviewDiscordState();
     }
     return settings;
   }
@@ -489,145 +438,6 @@ export async function subscribeUpdateProgress(
     return () => undefined;
   }
   return listen<UpdateProgress>("updater://progress", (event) => {
-    onChange(event.payload);
-  });
-}
-
-function previewDiscordSettings() {
-  const stored = memoryModuleSettings["discord-profiles"] ?? defaultsFor("discord-profiles");
-  return {
-    voiceIsolationHotkey:
-      (stored.voiceIsolationHotkey as string | undefined) ??
-      DEFAULT_DISCORD_PROFILES_SETTINGS.voiceIsolationHotkey,
-    studioHotkey:
-      (stored.studioHotkey as string | undefined) ?? DEFAULT_DISCORD_PROFILES_SETTINGS.studioHotkey,
-    hotkeysEnabled:
-      (stored.hotkeysEnabled as boolean | undefined) ??
-      DEFAULT_DISCORD_PROFILES_SETTINGS.hotkeysEnabled,
-    selectedBackend:
-      (stored.selectedBackend as string | undefined) ??
-      DEFAULT_DISCORD_PROFILES_SETTINGS.selectedBackend,
-  };
-}
-
-function previewDiscordState(): DiscordProfilesState {
-  const settings = previewDiscordSettings();
-  return {
-    detection: { detected: false, processes: [], windows: [], ipcPipes: [] },
-    backend: {
-      id: "preview",
-      label: "Browser preview",
-      available: false,
-      switchingSupported: false,
-      verificationSupported: false,
-      supportLevel: "experimental",
-      notes: "Run the desktop app to inspect a live Discord client.",
-    },
-    rpcProbe: null,
-    verifiedProfile: null,
-    profileVerificationAvailable: false,
-    switchingSupported: false,
-    settings,
-    hotkeys: {
-      enabled: settings.hotkeysEnabled,
-      voiceIsolation: {
-        shortcut: settings.voiceIsolationHotkey,
-        registered: false,
-        error: settings.hotkeysEnabled ? "Browser preview cannot register global hotkeys." : null,
-      },
-      studio: {
-        shortcut: settings.studioHotkey,
-        registered: false,
-        error: settings.hotkeysEnabled ? "Browser preview cannot register global hotkeys." : null,
-      },
-    },
-    lastError: null,
-    lastMessage: "Browser preview cannot inspect Discord.",
-    lastInspection: null,
-    capabilities: [
-      {
-        name: "Discord process and window detection",
-        level: "supported",
-        detail: "Available in the desktop app.",
-      },
-      {
-        name: "Voice Isolation / Studio switching",
-        level: "unsupported",
-        detail: "Stage 1 keeps switching disabled until a signed-in client confirms a safe method.",
-      },
-    ],
-  };
-}
-
-function emitPreviewDiscordState(state: DiscordProfilesState = previewDiscordState()) {
-  for (const listener of previewDiscordListeners) {
-    listener(state);
-  }
-}
-
-export async function getDiscordProfilesState(): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    return previewDiscordState();
-  }
-  return call<DiscordProfilesState>("get_discord_profiles_state");
-}
-
-export async function testDiscordDetection(): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    const state = previewDiscordState();
-    emitPreviewDiscordState(state);
-    return state;
-  }
-  return call<DiscordProfilesState>("test_discord_detection");
-}
-
-export async function inspectDiscordAccessibility(): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    throw new Error("Accessibility inspection requires the desktop app.");
-  }
-  return call<DiscordProfilesState>("inspect_discord_accessibility");
-}
-
-export async function testDiscordBackgroundInteraction(): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    throw new Error("Background accessibility tests require the desktop app.");
-  }
-  return call<DiscordProfilesState>("test_discord_background_interaction");
-}
-
-export async function switchDiscordProfile(
-  profile: "voiceIsolation" | "studio",
-): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    throw new Error("Input Profile switching is disabled in Stage 1 and requires the desktop app.");
-  }
-  return call<DiscordProfilesState>("switch_discord_profile", { profile });
-}
-
-export async function probeDiscordRpc(): Promise<DiscordProfilesState> {
-  if (!isTauriRuntime()) {
-    throw new Error("Discord RPC probing requires the desktop app.");
-  }
-  return call<DiscordProfilesState>("probe_discord_rpc");
-}
-
-export async function getDiscordProfileLogs(): Promise<DiagnosticLogEntry[]> {
-  if (!isTauriRuntime()) {
-    return previewDiscordLogs;
-  }
-  return call<DiagnosticLogEntry[]>("get_discord_profile_logs");
-}
-
-export async function subscribeDiscordProfiles(
-  onChange: (state: DiscordProfilesState) => void,
-): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) {
-    previewDiscordListeners.add(onChange);
-    return () => {
-      previewDiscordListeners.delete(onChange);
-    };
-  }
-  return listen<DiscordProfilesState>("discord-profiles://changed", (event) => {
     onChange(event.payload);
   });
 }

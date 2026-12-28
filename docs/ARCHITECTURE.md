@@ -13,8 +13,6 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
 | `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
 | `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
-| `crates/discord-profiles-service` | Discord detection, UI Automation inspection, documented RPC probe, safety monitoring, RegisterHotKey |
-| `crates/discord-profiles` | Module 3, experimental Discord Input Profile feasibility |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
 Rules:
@@ -28,7 +26,7 @@ Rules:
 
 1. The Tauri `setup` hook resolves the app data directory and opens `settings.db`.
 2. The host constructs shared services. Phase 2 injects the Windows Core Audio `AudioService`. Phase 3 injects the Windows `ProcessAudioRouter`.
-3. The host registers `AudioSwitcherModule`, `YoutubePlayerModule`, and `DiscordProfilesModule` with `ModuleManager`.
+3. The host registers `AudioSwitcherModule` and `YoutubePlayerModule` with `ModuleManager`.
 4. `ModuleManager::init_all` initializes each module inside `catch_unwind`. A failed or panicking module is recorded and the remaining modules still start.
 5. The frontend calls `get_module_catalog` on startup and builds:
    - left-rail module items
@@ -41,7 +39,6 @@ UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherC
                                       |
                                       +--> audio-switcher --> AudioService
                                       +--> youtube-player --> AudioService + ProcessAudioRouter
-                                      +--> discord-profiles --> discord-profiles-service
 ```
 
 ## Settings persistence
@@ -56,8 +53,6 @@ The database path is `app_data_dir()/settings.db`. With identifier `WindowsUtils
 Audio switcher settings (`deviceA`, `deviceB`, `fallbackDevice`, `globalShortcut`, `shortcutEnabled`) live in the `audio-switcher` module namespace.
 
 YouTube player settings (`rememberedOutputDevice`, `volume`) live in the `youtube-player` module namespace.
-
-Discord Voice Profiles settings (`voiceIsolationHotkey`, `studioHotkey`, `hotkeysEnabled`, `selectedBackend`) live in the `discord-profiles` module namespace. Stage 1 inspects Discord and never marks an Input Profile active unless accessibility selection state verifies it.
 
 Favorite and recent module lists are sanitized on load and save: empty ids and duplicates are dropped, and the recent list is capped at eight entries.
 
