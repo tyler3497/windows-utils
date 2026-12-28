@@ -139,6 +139,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             audio_studio.set_soundboard_callback(move |snapshot| {
                 let _ = soundboard_app.emit("audio-studio://soundboard-playback", snapshot);
             });
+            let mixer_app = app.handle().clone();
+            audio_studio.set_mixer_callback(move |meters, snapshot| {
+                let _ = mixer_app.emit("audio-studio://mixer-meters", meters);
+                let _ = mixer_app.emit("audio-studio://mixer-status", snapshot.status);
+            });
 
             spawn_audio_event_forwarder(
                 app.handle().clone(),
@@ -246,6 +251,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::restart_soundboard_button,
             commands::set_soundboard_button_loop,
             commands::stop_all_soundboard,
+            commands::get_audio_mixer_state,
+            commands::start_audio_mixer,
+            commands::stop_audio_mixer,
+            commands::update_audio_mixer_controls,
+            commands::clear_audio_mixer_clips,
+            commands::refresh_audio_mixer_devices,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,

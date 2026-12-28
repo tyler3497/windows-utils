@@ -1,8 +1,9 @@
+use audio_engine::MixerControls;
 use audio_engine::PlaybackSnapshot;
 use audio_service::AudioDevice;
 use audio_studio::{
-    AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe, SoundboardButtonDraft,
-    SoundboardSettings, SoundboardState, WaveformView,
+    AudioMixerState, AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe,
+    SoundboardButtonDraft, SoundboardSettings, SoundboardState, WaveformView,
 };
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
@@ -827,6 +828,57 @@ pub fn stop_all_soundboard(
     Ok(emit_soundboard(
         &app,
         state.audio_studio.stop_all_soundboard()?,
+    ))
+}
+
+fn emit_mixer(app: &AppHandle, state: AudioMixerState) -> AudioMixerState {
+    let _ = app.emit("audio-studio://mixer", state.clone());
+    state
+}
+
+#[tauri::command]
+pub fn get_audio_mixer_state(state: State<AppState>) -> CommandResult<AudioMixerState> {
+    Ok(state.audio_studio.mixer_state()?)
+}
+
+#[tauri::command]
+pub fn start_audio_mixer(app: AppHandle, state: State<AppState>) -> CommandResult<AudioMixerState> {
+    Ok(emit_mixer(&app, state.audio_studio.start_mixer()?))
+}
+
+#[tauri::command]
+pub fn stop_audio_mixer(app: AppHandle, state: State<AppState>) -> CommandResult<AudioMixerState> {
+    Ok(emit_mixer(&app, state.audio_studio.stop_mixer()?))
+}
+
+#[tauri::command]
+pub fn update_audio_mixer_controls(
+    app: AppHandle,
+    state: State<AppState>,
+    controls: MixerControls,
+) -> CommandResult<AudioMixerState> {
+    Ok(emit_mixer(
+        &app,
+        state.audio_studio.update_mixer_controls(controls)?,
+    ))
+}
+
+#[tauri::command]
+pub fn clear_audio_mixer_clips(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioMixerState> {
+    Ok(emit_mixer(&app, state.audio_studio.clear_mixer_clips()?))
+}
+
+#[tauri::command]
+pub fn refresh_audio_mixer_devices(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioMixerState> {
+    Ok(emit_mixer(
+        &app,
+        state.audio_studio.refresh_mixer_devices()?,
     ))
 }
 

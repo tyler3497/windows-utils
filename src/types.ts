@@ -401,6 +401,73 @@ export const DEFAULT_SOUNDBOARD_SETTINGS: SoundboardSettings = {
   stopAllHotkey: null,
 };
 
+export type AudioMixerStatus = "stopped" | "running" | "deviceDisconnected" | "error";
+export type AudioMixerMonitorMode = "soundboardOnly" | "fullMix";
+
+export interface AudioMixerChannelMeter {
+  peak: number;
+  rms: number;
+  clipped: boolean;
+}
+
+export interface AudioMixerMeters {
+  mic: AudioMixerChannelMeter;
+  soundboard: AudioMixerChannelMeter;
+  master: AudioMixerChannelMeter;
+}
+
+export interface AudioMixerControls {
+  micDeviceId: string | null;
+  micVolume: number;
+  micMuted: boolean;
+  soundboardVolume: number;
+  soundboardMuted: boolean;
+  masterVolume: number;
+  masterMuted: boolean;
+  limiterEnabled: boolean;
+  monitorEnabled: boolean;
+  monitorDeviceId: string | null;
+  monitorMode: AudioMixerMonitorMode;
+  monitorVolume: number;
+}
+
+export interface AudioMixerFeedback {
+  blocked: boolean;
+  warning: string | null;
+}
+
+export interface AudioMixerState {
+  status: AudioMixerStatus | string;
+  controls: AudioMixerControls;
+  meters: AudioMixerMeters;
+  feedback: AudioMixerFeedback;
+  captureDevices: AudioStudioDevice[];
+  renderDevices: AudioStudioDevice[];
+  lastError: string | null;
+  lastNotice: string | null;
+}
+
+export const DEFAULT_AUDIO_MIXER_CONTROLS: AudioMixerControls = {
+  micDeviceId: null,
+  micVolume: 1,
+  micMuted: false,
+  soundboardVolume: 1,
+  soundboardMuted: false,
+  masterVolume: 1,
+  masterMuted: false,
+  limiterEnabled: true,
+  monitorEnabled: false,
+  monitorDeviceId: null,
+  monitorMode: "soundboardOnly",
+  monitorVolume: 1,
+};
+
+export const EMPTY_AUDIO_MIXER_METERS: AudioMixerMeters = {
+  mic: { peak: 0, rms: 0, clipped: false },
+  soundboard: { peak: 0, rms: 0, clipped: false },
+  master: { peak: 0, rms: 0, clipped: false },
+};
+
 export const SOUNDBOARD_COLORS = [
   "#0078d4",
   "#0f7b0f",

@@ -6,7 +6,7 @@ use std::thread;
 
 use audio_engine::{
     list_audio_apps, list_devices, AudioApp, CaptureDevice, CaptureEngine, CaptureSource,
-    CaptureStatus, DeviceFlow, PlaybackEngine, PlaybackSnapshot, SoundboardEngine,
+    CaptureStatus, DeviceFlow, MixerEngine, PlaybackEngine, PlaybackSnapshot, SoundboardEngine,
 };
 use chrono::Utc;
 use module_api::ModuleSettingsStore;
@@ -97,6 +97,7 @@ pub struct AudioStudioController {
     engine: CaptureEngine,
     playback: PlaybackEngine,
     pub(crate) soundboard: SoundboardEngine,
+    pub(crate) mixer: MixerEngine,
     pub(crate) library: ClipLibrary,
     paths: AudioPaths,
     settings_store: Arc<dyn ModuleSettingsStore>,
@@ -159,10 +160,16 @@ impl AudioStudioController {
         } else {
             SoundboardEngine::new()?
         };
+        let mixer = if use_mock {
+            MixerEngine::mock(soundboard.shared())
+        } else {
+            MixerEngine::new(soundboard.shared())?
+        };
         let controller = Self {
             engine,
             playback,
             soundboard,
+            mixer,
             library,
             paths,
             settings_store,
@@ -182,6 +189,7 @@ impl AudioStudioController {
             use_mock,
         };
         controller.apply_persisted_soundboard_settings()?;
+        controller.apply_persisted_mixer_settings()?;
         Ok(controller)
     }
 
@@ -739,6 +747,8 @@ impl AudioStudioController {
     }
 
     pub fn shutdown(&self) {
+        self.mixer.shutdown();
+        let _ = self.soundboard.set_direct_output_enabled(true);
         self.soundboard.shutdown();
         self.playback.shutdown();
         self.engine.shutdown();

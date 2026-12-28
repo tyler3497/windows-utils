@@ -654,6 +654,51 @@ html.dark .toggle.on {
   border-color: var(--text);
 }
 
+.mixer-strips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.mixer-strip {
+  min-height: 280px;
+}
+
+.mixer-meter {
+  position: relative;
+  height: 140px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.mixer-meter-rms,
+.mixer-meter-peak {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+
+.mixer-meter-rms {
+  background: var(--accent-soft);
+}
+
+.mixer-meter-peak {
+  background: linear-gradient(to top, var(--ok), var(--accent));
+  opacity: 0.85;
+  width: 28%;
+  left: 36%;
+  right: auto;
+}
+
+@media (max-width: 900px) {
+  .mixer-strips {
+    grid-template-columns: 1fr;
+  }
+}
+
 .youtube-device-pills {
   display: flex;
   gap: 6px;

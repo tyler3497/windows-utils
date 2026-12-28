@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Audio Studio module: instant replay, clip library, editor, and soundboard"
+description = "Audio Studio module: instant replay, clip library, editor, soundboard, and mixer"
 
 [dependencies]
 module-api = { workspace = true }
