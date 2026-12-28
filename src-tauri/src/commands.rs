@@ -1,9 +1,11 @@
 use audio_engine::MixerControls;
 use audio_engine::PlaybackSnapshot;
+use audio_engine::VirtualMicSettings;
 use audio_service::AudioDevice;
 use audio_studio::{
-    AudioMixerState, AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe,
-    SoundboardButtonDraft, SoundboardSettings, SoundboardState, WaveformView,
+    AudioMixerState, AudioStudioSettings, AudioStudioSnapshot, AudioVirtualMicState,
+    ClipEditorState, EditRecipe, SoundboardButtonDraft, SoundboardSettings, SoundboardState,
+    WaveformView,
 };
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
@@ -879,6 +881,50 @@ pub fn refresh_audio_mixer_devices(
     Ok(emit_mixer(
         &app,
         state.audio_studio.refresh_mixer_devices()?,
+    ))
+}
+
+fn emit_virtual_mic(app: &AppHandle, state: AudioVirtualMicState) -> AudioVirtualMicState {
+    let _ = app.emit("audio-studio://virtual-mic", state.clone());
+    state
+}
+
+#[tauri::command]
+pub fn get_audio_virtual_mic_state(state: State<AppState>) -> CommandResult<AudioVirtualMicState> {
+    Ok(state.audio_studio.virtual_mic_state()?)
+}
+
+#[tauri::command]
+pub fn update_audio_virtual_mic_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    settings: VirtualMicSettings,
+) -> CommandResult<AudioVirtualMicState> {
+    Ok(emit_virtual_mic(
+        &app,
+        state.audio_studio.update_virtual_mic_settings(settings)?,
+    ))
+}
+
+#[tauri::command]
+pub fn reconnect_audio_virtual_mic(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioVirtualMicState> {
+    Ok(emit_virtual_mic(
+        &app,
+        state.audio_studio.reconnect_virtual_mic()?,
+    ))
+}
+
+#[tauri::command]
+pub fn refresh_audio_virtual_mic_devices(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioVirtualMicState> {
+    Ok(emit_virtual_mic(
+        &app,
+        state.audio_studio.refresh_virtual_mic_devices()?,
     ))
 }
 

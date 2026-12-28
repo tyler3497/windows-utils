@@ -22,6 +22,11 @@ import {
   type AudioMixerControls,
   type AudioMixerMeters,
   type AudioMixerState,
+  type AudioVirtualMicState,
+  type VirtualMicSettings,
+  DEFAULT_VIRTUAL_MIC_SETTINGS,
+  EMPTY_VIRTUAL_MIC_METER,
+  type AudioMixerChannelMeter,
   type AudioSwitcherSettings,
   type AudioSwitcherState,
   type DeviceSlot,
@@ -1437,6 +1442,161 @@ export async function subscribeAudioMixerStatus(
     return () => undefined;
   }
   return listen<string>("audio-studio://mixer-status", (event) => {
+    onChange(event.payload);
+  });
+}
+
+const previewVirtualMicListeners = new Set<(state: AudioVirtualMicState) => void>();
+const previewVirtualMicMeterListeners = new Set<(meter: AudioMixerChannelMeter) => void>();
+let previewVirtualMicSettings: VirtualMicSettings = { ...DEFAULT_VIRTUAL_MIC_SETTINGS };
+let previewVirtualMicMeter: AudioMixerChannelMeter = { ...EMPTY_VIRTUAL_MIC_METER };
+let previewVirtualMicNotice: string | null = null;
+let previewVirtualMicTimer: number | null = null;
+
+function previewVirtualMicState(): AudioVirtualMicState {
+  const enabled = previewVirtualMicSettings.enabled;
+  return {
+    status: enabled ? "installedNotConnected" : "notInstalled",
+    statusLabel: enabled ? "Installed but Not Connected" : "Not Installed",
+    settings: { ...previewVirtualMicSettings },
+    meter: { ...previewVirtualMicMeter },
+    cables: [],
+    renderDevices: previewDevices.map((device) => ({
+      id: device.id,
+      name: device.name,
+      flow: "render" as const,
+      isDefault: device.isDefault,
+      isAvailable: device.isAvailable,
+    })),
+    captureDevices: [
+      {
+        id: "preview-mic",
+        name: "Preview Microphone",
+        flow: "capture",
+        isDefault: true,
+        isAvailable: true,
+      },
+    ],
+    captureHint: "CABLE Output",
+    deviceSampleRate: null,
+    mismatchWarning: null,
+    feedbackWarning: null,
+    mixerRunning: previewMixerStatus === "running",
+    mixerStatus: previewMixerStatus,
+    downloadUrl: "https://vb-audio.com/Cable/",
+    lastError: null,
+    lastNotice: previewVirtualMicNotice,
+  };
+}
+
+function emitPreviewVirtualMic(state: AudioVirtualMicState = previewVirtualMicState()) {
+  for (const listener of previewVirtualMicListeners) {
+    listener(state);
+  }
+  return state;
+}
+
+function startPreviewVirtualMicTimer() {
+  if (previewVirtualMicTimer != null) {
+    return;
+  }
+  previewVirtualMicTimer = window.setInterval(() => {
+    if (!previewVirtualMicSettings.enabled) {
+      return;
+    }
+    const wobble = previewMixerStatus === "running" ? 0.12 + Math.random() * 0.2 : 0;
+    previewVirtualMicMeter = {
+      peak: wobble,
+      rms: wobble * 0.55,
+      clipped: false,
+    };
+    for (const listener of previewVirtualMicMeterListeners) {
+      listener(previewVirtualMicMeter);
+    }
+  }, 33);
+}
+
+function stopPreviewVirtualMicTimer() {
+  if (previewVirtualMicTimer != null) {
+    window.clearInterval(previewVirtualMicTimer);
+    previewVirtualMicTimer = null;
+  }
+  previewVirtualMicMeter = { ...EMPTY_VIRTUAL_MIC_METER };
+}
+
+export async function getAudioVirtualMicState(): Promise<AudioVirtualMicState> {
+  if (!isTauriRuntime()) {
+    return previewVirtualMicState();
+  }
+  return call<AudioVirtualMicState>("get_audio_virtual_mic_state");
+}
+
+export async function updateAudioVirtualMicSettings(
+  settings: VirtualMicSettings,
+): Promise<AudioVirtualMicState> {
+  if (!isTauriRuntime()) {
+    previewVirtualMicSettings = { ...settings };
+    previewVirtualMicNotice = "Virtual microphone settings saved.";
+    if (settings.enabled) {
+      startPreviewVirtualMicTimer();
+    } else {
+      stopPreviewVirtualMicTimer();
+    }
+    return emitPreviewVirtualMic();
+  }
+  return call<AudioVirtualMicState>("update_audio_virtual_mic_settings", { settings });
+}
+
+export async function reconnectAudioVirtualMic(): Promise<AudioVirtualMicState> {
+  if (!isTauriRuntime()) {
+    previewVirtualMicNotice = "Virtual microphone reconnect attempted.";
+    return emitPreviewVirtualMic();
+  }
+  return call<AudioVirtualMicState>("reconnect_audio_virtual_mic");
+}
+
+export async function refreshAudioVirtualMicDevices(): Promise<AudioVirtualMicState> {
+  if (!isTauriRuntime()) {
+    return emitPreviewVirtualMic();
+  }
+  return call<AudioVirtualMicState>("refresh_audio_virtual_mic_devices");
+}
+
+export async function subscribeAudioVirtualMic(
+  onChange: (state: AudioVirtualMicState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewVirtualMicListeners.add(onChange);
+    return () => {
+      previewVirtualMicListeners.delete(onChange);
+    };
+  }
+  return listen<AudioVirtualMicState>("audio-studio://virtual-mic", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeAudioVirtualMicMeter(
+  onChange: (meter: AudioMixerChannelMeter) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewVirtualMicMeterListeners.add(onChange);
+    return () => {
+      previewVirtualMicMeterListeners.delete(onChange);
+    };
+  }
+  return listen<AudioMixerChannelMeter>("audio-studio://virtual-mic-meter", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeAudioVirtualMicStatus(
+  onChange: (status: string) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  return listen<string>("audio-studio://virtual-mic-status", (event) => {
     onChange(event.payload);
   });
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AudioMixer } from "./AudioMixer";
 import { ClipEditor } from "./ClipEditor";
 import { Soundboard } from "./Soundboard";
+import { VirtualMicrophone } from "./VirtualMicrophone";
 import { EmptyState } from "../../components/EmptyState";
 import { ShortcutRecorder } from "../../components/ShortcutRecorder";
 import { Toggle } from "../../components/Toggle";
@@ -42,7 +43,9 @@ export function AudioStudioView(_props: ModuleViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"replay" | "editor" | "soundboard" | "mixer">("replay");
+  const [tab, setTab] = useState<"replay" | "editor" | "soundboard" | "mixer" | "virtualMic">(
+    "replay",
+  );
   const [editorClipId, setEditorClipId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -143,7 +146,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
     <div className="stack">
       <div className="page-header">
         <h1>Audio Studio</h1>
-        <p>Keep a rolling capture buffer, save instant replays, edit clips, trigger a soundboard, and mix live microphone audio.</p>
+        <p>Keep a rolling capture buffer, save instant replays, edit clips, trigger a soundboard, mix live microphone audio, and send the mix to a virtual cable microphone.</p>
       </div>
 
       <div className="mode-pills">
@@ -175,11 +178,19 @@ export function AudioStudioView(_props: ModuleViewProps) {
         >
           Audio Mixer
         </button>
+        <button
+          className={`btn ${tab === "virtualMic" ? "primary" : ""}`}
+          type="button"
+          onClick={() => setTab("virtualMic")}
+        >
+          Virtual Microphone
+        </button>
       </div>
 
       {tab === "editor" ? <ClipEditor initialClipId={editorClipId} /> : null}
       {tab === "soundboard" ? <Soundboard /> : null}
       {tab === "mixer" ? <AudioMixer /> : null}
+      {tab === "virtualMic" ? <VirtualMicrophone /> : null}
 
       {tab === "replay" ? (
       <>

@@ -112,6 +112,22 @@ const MIGRATIONS: &[(u32, &str)] = &[
     ) VALUES (1, NULL, 1.0, 0, 1.0, 0, 1.0, 0, 1, 0, NULL, 'soundboardOnly', 1.0);
     "#,
     ),
+    (
+        4,
+        r#"
+    CREATE TABLE IF NOT EXISTS virtual_mic_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        target_device_id TEXT,
+        target_device_name TEXT,
+        sample_rate TEXT NOT NULL DEFAULT 'matchDevice'
+    );
+
+    INSERT OR IGNORE INTO virtual_mic_settings (
+        id, enabled, target_device_id, target_device_name, sample_rate
+    ) VALUES (1, 0, NULL, NULL, 'matchDevice');
+    "#,
+    ),
 ];
 
 /// Persisted clip metadata plus computed missing-file status.
@@ -227,6 +243,7 @@ impl ClipLibrary {
         drop(conn);
         self.ensure_soundboard_defaults()?;
         self.ensure_mixer_defaults()?;
+        self.ensure_virtual_mic_defaults()?;
         Ok(())
     }
 
@@ -444,6 +461,52 @@ impl ClipLibrary {
         Ok(())
     }
 
+    pub fn virtual_mic_settings(&self) -> StudioResult<audio_engine::VirtualMicSettings> {
+        self.ensure_virtual_mic_defaults()?;
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT enabled, target_device_id, target_device_name, sample_rate
+             FROM virtual_mic_settings WHERE id = 1",
+            [],
+            |row| {
+                Ok(audio_engine::VirtualMicSettings {
+                    enabled: row.get::<_, i64>(0)? != 0,
+                    target_device_id: row.get(1)?,
+                    target_device_name: row.get(2)?,
+                    sample_rate: row.get(3)?,
+                }
+                .sanitized())
+            },
+        )
+        .map_err(sqlite_err)
+    }
+
+    pub fn save_virtual_mic_settings(
+        &self,
+        settings: &audio_engine::VirtualMicSettings,
+    ) -> StudioResult<()> {
+        let settings = settings.clone().sanitized();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO virtual_mic_settings (
+                id, enabled, target_device_id, target_device_name, sample_rate
+             ) VALUES (1, ?1, ?2, ?3, ?4)
+             ON CONFLICT(id) DO UPDATE SET
+                enabled = excluded.enabled,
+                target_device_id = excluded.target_device_id,
+                target_device_name = excluded.target_device_name,
+                sample_rate = excluded.sample_rate",
+            params![
+                i64::from(settings.enabled),
+                settings.target_device_id,
+                settings.target_device_name,
+                settings.sample_rate,
+            ],
+        )
+        .map_err(sqlite_err)?;
+        Ok(())
+    }
+
     fn ensure_mixer_defaults(&self) -> StudioResult<()> {
         let conn = self.conn.lock();
         conn.execute(
@@ -452,6 +515,18 @@ impl ClipLibrary {
                 master_volume, master_muted, limiter_enabled, monitor_enabled, monitor_device_id,
                 monitor_mode, monitor_volume
              ) VALUES (1, NULL, 1.0, 0, 1.0, 0, 1.0, 0, 1, 0, NULL, 'soundboardOnly', 1.0)",
+            [],
+        )
+        .map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    fn ensure_virtual_mic_defaults(&self) -> StudioResult<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO virtual_mic_settings (
+                id, enabled, target_device_id, target_device_name, sample_rate
+             ) VALUES (1, 0, NULL, NULL, 'matchDevice')",
             [],
         )
         .map_err(sqlite_err)?;
@@ -1044,5 +1119,93 @@ mod tests {
         library.save_mixer_settings(&mixer).unwrap();
         let again = library.mixer_settings().unwrap();
         assert_eq!(again, mixer);
+    }
+
+    #[test]
+    fn migration_four_preserves_library_and_persists_virtual_mic() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("audio-library.db");
+        let wav = dir.path().join("clip.wav");
+        let clip_id;
+        {
+            let library = ClipLibrary::open(&db_path).unwrap();
+            let clip = sample_clip(&wav);
+            clip_id = clip.id.clone();
+            library.insert(&clip).unwrap();
+            let mut mixer = library.mixer_settings().unwrap();
+            mixer.mic_volume = 0.8;
+            library.save_mixer_settings(&mixer).unwrap();
+            let mut virtual_mic = library.virtual_mic_settings().unwrap();
+            virtual_mic.enabled = true;
+            virtual_mic.target_device_id = Some("cable-in".into());
+            virtual_mic.target_device_name = Some("CABLE Input (VB-Audio Virtual Cable)".into());
+            virtual_mic.sample_rate = "hz48000".into();
+            library.save_virtual_mic_settings(&virtual_mic).unwrap();
+            library.flush().unwrap();
+        }
+
+        let library = ClipLibrary::open(&db_path).unwrap();
+        assert_eq!(library.get(&clip_id).unwrap().name, "clip");
+        assert!((library.mixer_settings().unwrap().mic_volume - 0.8).abs() < f32::EPSILON);
+        let virtual_mic = library.virtual_mic_settings().unwrap();
+        assert!(virtual_mic.enabled);
+        assert_eq!(virtual_mic.target_device_id.as_deref(), Some("cable-in"));
+        assert_eq!(
+            virtual_mic.target_device_name.as_deref(),
+            Some("CABLE Input (VB-Audio Virtual Cable)")
+        );
+        assert_eq!(virtual_mic.sample_rate, "hz48000");
+        library.save_virtual_mic_settings(&virtual_mic).unwrap();
+        let again = library.virtual_mic_settings().unwrap();
+        assert_eq!(again, virtual_mic);
+    }
+
+    #[test]
+    fn migration_four_upgrades_a_milestone_three_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("audio-library.db");
+        {
+            let conn = rusqlite::Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+                 INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00Z');
+                 INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-01-01T00:00:00Z');
+                 INSERT INTO schema_migrations (version, applied_at) VALUES (3, '2026-01-01T00:00:00Z');
+                 CREATE TABLE clips (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                    category TEXT NOT NULL DEFAULT '', source_kind TEXT NOT NULL, source_info TEXT NOT NULL DEFAULT '',
+                    original_path TEXT NOT NULL, rendered_path TEXT, duration_seconds REAL NOT NULL,
+                    sample_rate INTEGER NOT NULL, channels INTEGER NOT NULL, created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, edit_recipe TEXT NOT NULL
+                 );
+                 CREATE TABLE soundboard_pages (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort_order INTEGER NOT NULL);
+                 CREATE TABLE soundboard_buttons (
+                    id TEXT PRIMARY KEY, page_id TEXT NOT NULL, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '#0078d4',
+                    icon TEXT, clip_id TEXT NOT NULL, hotkey TEXT, volume REAL NOT NULL DEFAULT 1.0,
+                    loop_enabled INTEGER NOT NULL DEFAULT 0, overlap_mode TEXT, sort_order INTEGER NOT NULL
+                 );
+                 CREATE TABLE soundboard_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), master_volume REAL NOT NULL DEFAULT 1.0,
+                    overlap_mode TEXT NOT NULL DEFAULT 'allowOverlap', output_device_id TEXT, stop_all_hotkey TEXT
+                 );
+                 INSERT INTO soundboard_settings (id, master_volume, overlap_mode) VALUES (1, 1.0, 'allowOverlap');
+                 CREATE TABLE mixer_settings (
+                    id INTEGER PRIMARY KEY CHECK (id = 1), mic_device_id TEXT, mic_volume REAL NOT NULL DEFAULT 1.0,
+                    mic_muted INTEGER NOT NULL DEFAULT 0, soundboard_volume REAL NOT NULL DEFAULT 1.0,
+                    soundboard_muted INTEGER NOT NULL DEFAULT 0, master_volume REAL NOT NULL DEFAULT 1.0,
+                    master_muted INTEGER NOT NULL DEFAULT 0, limiter_enabled INTEGER NOT NULL DEFAULT 1,
+                    monitor_enabled INTEGER NOT NULL DEFAULT 0, monitor_device_id TEXT,
+                    monitor_mode TEXT NOT NULL DEFAULT 'soundboardOnly', monitor_volume REAL NOT NULL DEFAULT 1.0
+                 );
+                 INSERT INTO mixer_settings (id) VALUES (1);",
+            )
+            .unwrap();
+        }
+        let library = ClipLibrary::open(&db_path).unwrap();
+        let defaults = library.virtual_mic_settings().unwrap();
+        assert!(!defaults.enabled);
+        assert_eq!(defaults.sample_rate, "matchDevice");
+        let again = ClipLibrary::open(&db_path).unwrap();
+        assert_eq!(again.virtual_mic_settings().unwrap(), defaults);
     }
 }

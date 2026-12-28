@@ -693,6 +693,18 @@ html.dark .toggle.on {
   right: auto;
 }
 
+.virtual-mic-meter {
+  height: 96px;
+  margin-top: 8px;
+}
+
+.setup-steps {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 8px;
+}
+
 @media (max-width: 900px) {
   .mixer-strips {
     grid-template-columns: 1fr;

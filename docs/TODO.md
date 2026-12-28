@@ -69,6 +69,7 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] Audio Studio Milestone 2: clip library, non-destructive editor, waveform preview, WAV/OGG export
 - [x] Audio Studio Milestone 3: polyphonic soundboard, pages/buttons, hotkeys, and library integration
 - [x] Audio Studio Milestone 4: real-time microphone + soundboard mixer, meters, limiter, and local monitoring
+- [x] Audio Studio Milestone 5: virtual microphone via third-party virtual audio cable
 - [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
 - [ ] Optional later: crash diagnostics UI and log export
 
