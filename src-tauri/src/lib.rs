@@ -179,7 +179,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         compact::persist_geometry(window.app_handle());
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-                        compact::persist_geometry(window.app_handle());
+                        compact::mark_compact_closed(window.app_handle());
                     }
                     _ => {}
                 }
@@ -261,6 +261,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::seek_audio_preview,
             commands::set_audio_preview_selection,
             commands::preview_audio_selection,
+            commands::set_audio_preview_loop,
             commands::get_audio_playback_state,
             commands::get_soundboard_state,
             commands::create_soundboard_page,

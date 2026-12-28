@@ -67,7 +67,9 @@ select {
 .app-shell {
   display: grid;
   grid-template-columns: 248px 1fr;
+  height: 100vh;
   min-height: 100vh;
+  overflow: hidden;
   background:
     radial-gradient(1200px 480px at 0% 0%, var(--accent-soft), transparent 55%),
     var(--bg);
@@ -81,6 +83,8 @@ select {
   background: color-mix(in srgb, var(--bg-nav) 88%, transparent);
   border-right: 1px solid var(--border);
   backdrop-filter: blur(18px);
+  overflow: auto;
+  height: 100vh;
 }
 
 .nav-brand {
@@ -150,6 +154,7 @@ select {
   padding: 28px 32px 40px;
   overflow: auto;
   min-width: 0;
+  height: 100vh;
 }
 
 @media (max-width: 800px) {
@@ -157,14 +162,21 @@ select {
     grid-template-columns: 1fr;
   }
 
+  .app-shell {
+    height: auto;
+    overflow: visible;
+  }
+
   .nav-rail {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     padding: 14px;
+    height: auto;
   }
 
   .main-pane {
     padding: 20px 16px 28px;
+    height: auto;
   }
 
   .skip-link {
@@ -246,6 +258,10 @@ select {
 }
 
 .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--text);
@@ -536,10 +552,11 @@ html.dark .toggle.on {
 
 .clip-editor {
   display: grid;
-  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
   min-width: 0;
+  overflow-x: hidden;
 }
 
 .clip-sidebar,
@@ -578,6 +595,10 @@ html.dark .toggle.on {
   .clip-editor {
     grid-template-columns: 1fr;
   }
+
+  .transport-bar {
+    justify-content: flex-start;
+  }
 }
 
 .soundboard-toolbar {
@@ -605,6 +626,16 @@ html.dark .toggle.on {
 
 .soundboard-button.playing {
   box-shadow: var(--focus);
+}
+
+.soundboard-button.paused {
+  border-style: dashed;
+}
+
+.soundboard-transport {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .soundboard-button.missing {
@@ -637,7 +668,85 @@ html.dark .toggle.on {
 }
 
 .compact-soundboard {
+  min-height: 100vh;
   padding: 12px;
+  background: var(--bg);
+}
+
+.transport-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.transport-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.time-readout {
+  font-family: "Cascadia Mono", "Consolas", "Segoe UI Mono", monospace;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-tabs .btn {
+  padding: 6px 10px;
+}
+
+.clip-editor,
+.clip-main,
+.transport-bar,
+.waveform-canvas {
+  max-width: 100%;
+}
+
+.icon-transport {
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.icon-transport:hover:not(:disabled),
+.icon-transport.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.icon-transport.primary {
+  background: #0078d4;
+  border-color: #0078d4;
+  color: white;
+}
+
+html.dark .icon-transport.primary {
+  background: #60cdff;
+  border-color: #60cdff;
+  color: #003544;
+}
+
+.icon-transport:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.warn-banner {
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-elevated));
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
 }
 
 .compact-grid {
@@ -831,6 +940,7 @@ textarea:focus-visible,
 canvas:focus-visible,
 .toggle:focus-visible,
 .icon-btn:focus-visible,
+.icon-transport:focus-visible,
 .chip-main:focus-visible,
 .skip-link:focus-visible {
   outline: none;

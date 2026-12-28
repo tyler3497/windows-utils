@@ -369,12 +369,15 @@ fn stop_all_from_tray(app: &AppHandle) {
 }
 
 fn toggle_compact_from_tray(app: &AppHandle) {
-    if compact::compact_is_open(app) {
-        compact::close_compact_soundboard(app);
-    } else if let Err(err) = compact::open_compact_soundboard(app) {
-        warn!(error = %err, "tray could not open compact soundboard");
-    }
-    refresh_tray(app);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if compact::compact_is_open(&handle) {
+            compact::close_compact_soundboard(&handle);
+        } else if let Err(err) = compact::open_compact_soundboard(&handle) {
+            warn!(error = %err, "tray could not open compact soundboard");
+        }
+        refresh_tray(&handle);
+    });
 }
 
 fn slot_label(prefix: &str, slot: Option<&audio_switcher::DeviceSlot>) -> String {

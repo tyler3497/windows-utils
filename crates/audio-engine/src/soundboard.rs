@@ -24,6 +24,8 @@ pub const MAX_VOICES: usize = 32;
 pub const GAIN_RAMP_FRAMES: u32 = 240;
 /// Soft-clip knee. Sums below this pass through unchanged.
 const SOFT_CLIP_KNEE: f32 = 0.95;
+/// Per-button and master volume ceiling (500%).
+pub const MAX_SOUNDBOARD_VOLUME: f32 = 5.0;
 const COMMAND_CAPACITY: usize = 128;
 const ID_BYTES: usize = 64;
 
@@ -238,7 +240,7 @@ impl VoiceMixer {
     }
 
     pub fn set_master_volume(&mut self, volume: f32) {
-        self.master_volume = volume.clamp(0.0, 1.0);
+        self.master_volume = clamp_soundboard_volume(volume);
     }
 
     pub fn play(&mut self, request: PlayVoiceRequest) -> EngineResult<u32> {
@@ -267,7 +269,7 @@ impl VoiceMixer {
         let frames = request.samples.len() / CHANNELS as usize;
         let id = self.next_voice_id;
         self.next_voice_id = self.next_voice_id.wrapping_add(1).max(1);
-        let volume = request.volume.clamp(0.0, 1.0);
+        let volume = clamp_soundboard_volume(request.volume);
         self.voices[slot] = Voice {
             id,
             status: VoiceStatus::Playing,
@@ -329,7 +331,7 @@ impl VoiceMixer {
     }
 
     pub fn set_button_volume(&mut self, button_id: &str, volume: f32) {
-        let volume = volume.clamp(0.0, 1.0);
+        let volume = clamp_soundboard_volume(volume);
         for voice in &mut self.voices {
             if voice.active() && voice.button_id.eq_str(button_id) {
                 voice.target_volume = volume;
@@ -387,8 +389,8 @@ impl VoiceMixer {
                 }
                 let index = voice.position * CHANNELS as usize;
                 let gain = voice.gain * voice.volume;
-                left += samples.get(index).copied().unwrap_or(0.0) * gain;
-                right += samples.get(index + 1).copied().unwrap_or(0.0) * gain;
+                left += finite_sample(samples.get(index).copied().unwrap_or(0.0)) * gain;
+                right += finite_sample(samples.get(index + 1).copied().unwrap_or(0.0)) * gain;
                 voice.position += 1;
                 if voice.position >= voice.frames && !voice.looping {
                     voice.status = VoiceStatus::Stopping;
@@ -930,7 +932,26 @@ fn ramp_towards(current: f32, target: f32, step: f32) -> f32 {
 }
 
 /// Soft-clip summed output so stacked voices cannot hard-clip harshly.
+pub fn clamp_soundboard_volume(volume: f32) -> f32 {
+    if volume.is_finite() {
+        volume.clamp(0.0, MAX_SOUNDBOARD_VOLUME)
+    } else {
+        1.0
+    }
+}
+
+fn finite_sample(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample
+    } else {
+        0.0
+    }
+}
+
 pub fn soft_clip(sample: f32) -> f32 {
+    if !sample.is_finite() {
+        return 0.0;
+    }
     let magnitude = sample.abs();
     if magnitude <= SOFT_CLIP_KNEE {
         sample
@@ -1200,5 +1221,19 @@ mod tests {
         engine.pump_mock(GAIN_RAMP_FRAMES as u64 + 8).unwrap();
         assert_eq!(engine.snapshot().active_voice_count, 0);
         engine.shutdown();
+    }
+
+    #[test]
+    fn five_hundred_percent_volume_stays_finite_and_limited() {
+        let mut mixer = VoiceMixer::new();
+        let mut req = request("a", "clip-a", tone(2_000, 0.8), OverlapMode::AllowOverlap);
+        req.volume = 5.0;
+        mixer.play(req).unwrap();
+        mixer.set_master_volume(5.0);
+        let mixed = render_after_ramp(&mut mixer, 16);
+        assert!(mixed.iter().all(|sample| sample.is_finite()));
+        assert!(mixed.iter().all(|sample| sample.abs() <= 1.0));
+        assert!(soft_clip(f32::NAN) == 0.0);
+        assert!(soft_clip(f32::INFINITY).is_finite());
     }
 }

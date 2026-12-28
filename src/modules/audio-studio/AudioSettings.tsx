@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { BufferDurationControl } from "../../components/BufferDurationControl";
 import { ShortcutRecorder } from "../../components/ShortcutRecorder";
 import { Toggle } from "../../components/Toggle";
 import {
@@ -61,28 +62,12 @@ export function AudioSettings() {
           Defaults for Instant Replay, capture, export, and the Audio Studio storage folder. Every
           control here persists across restarts.
         </p>
-        <div className="field">
-          <label htmlFor="audio-settings-duration">
-            Replay duration ({settings.bufferDurationSeconds}s)
-          </label>
-          <input
-            id="audio-settings-duration"
-            type="range"
-            min={5}
-            max={15}
-            step={1}
-            value={settings.bufferDurationSeconds}
-            onChange={(event) =>
-              setSettings({ ...settings, bufferDurationSeconds: Number(event.target.value) })
-            }
-            onMouseUp={(event) =>
-              void persist({
-                ...settings,
-                bufferDurationSeconds: Number((event.target as HTMLInputElement).value),
-              })
-            }
-          />
-        </div>
+        <BufferDurationControl
+          id="audio-settings-duration"
+          seconds={settings.bufferDurationSeconds}
+          onChange={(bufferDurationSeconds) => setSettings({ ...settings, bufferDurationSeconds })}
+          onCommit={(bufferDurationSeconds) => void persist({ ...settings, bufferDurationSeconds })}
+        />
         <div className="field">
           <label htmlFor="audio-settings-source">Capture source</label>
           <select

@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Square, X } from "lucide-react";
 import {
   closeCompactSoundboard,
+  getSettings,
   getSoundboardState,
+  pauseSoundboardButton,
   playSoundboardButton,
+  restartSoundboardButton,
+  resumeSoundboardButton,
+  setSoundboardButtonLoop,
   stopAllSoundboard,
+  stopSoundboardButton,
   subscribeSoundboard,
   subscribeSoundboardPlayback,
   updateSoundboardSettings,
 } from "../../lib/ipc";
 import { subscribeSafely } from "../../lib/subscribe";
+import { applyTheme, subscribeSystemTheme } from "../../lib/theme";
 import type { SoundboardState } from "../../types";
+import { MAX_SOUNDBOARD_VOLUME } from "../../lib/audioMath";
+import { SoundboardTransport } from "./SoundboardTransport";
 
 export function CompactSoundboard() {
   const [state, setState] = useState<SoundboardState | null>(null);
@@ -25,6 +35,18 @@ export function CompactSoundboard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  }, []);
+
+  useEffect(() => {
+    void getSettings()
+      .then((settings) => {
+        applyTheme(settings.theme);
+        if (settings.theme === "system") {
+          return subscribeSystemTheme(() => applyTheme("system"));
+        }
+        return undefined;
+      })
+      .catch(() => applyTheme("system"));
   }, []);
 
   useEffect(() => {
@@ -49,17 +71,32 @@ export function CompactSoundboard() {
       .filter((button) => !activePage || button.pageId === activePage.id)
       .sort((left, right) => left.sortOrder - right.sortOrder);
   }, [state?.buttons, activePage]);
+  const masterPercent = Math.round((state?.settings.masterVolume ?? 1) * 100);
 
   return (
     <div className="compact-soundboard stack">
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
         <strong>Soundboard</strong>
-        <button className="btn primary" type="button" onClick={() => void stopAllSoundboard().then(setState)}>
-          Stop All
-        </button>
-        <button className="btn" type="button" onClick={() => void closeCompactSoundboard()}>
-          Close
-        </button>
+        <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
+          <button
+            className="btn primary"
+            type="button"
+            title="Stop every playing sound"
+            onClick={() => void stopAllSoundboard().then(setState)}
+          >
+            <Square size={14} />
+            Stop All
+          </button>
+          <button
+            className="btn"
+            type="button"
+            title="Close the compact soundboard"
+            onClick={() => void closeCompactSoundboard()}
+          >
+            <X size={14} />
+            Close
+          </button>
+        </div>
       </div>
       <div className="mode-pills">
         {pages.map((page) => (
@@ -74,14 +111,12 @@ export function CompactSoundboard() {
         ))}
       </div>
       <div className="field">
-        <label htmlFor="compact-master">
-          Master volume ({Math.round((state?.settings.masterVolume ?? 1) * 100)}%)
-        </label>
+        <label htmlFor="compact-master">Master volume ({masterPercent}%)</label>
         <input
           id="compact-master"
           type="range"
           min={0}
-          max={1}
+          max={MAX_SOUNDBOARD_VOLUME}
           step={0.01}
           value={state?.settings.masterVolume ?? 1}
           disabled={!state}
@@ -105,35 +140,58 @@ export function CompactSoundboard() {
           {error}
         </div>
       ) : null}
-      <div className="soundboard-grid compact-grid">
-        {buttons.map((button) => {
-          const playing = (state?.playback.voices ?? []).some(
-            (voice) => voice.buttonId === button.id && voice.status === "playing",
-          );
-          return (
-            <button
-              key={button.id}
-              className={`soundboard-button compact-button ${playing ? "playing" : ""} ${
-                button.missing ? "missing" : ""
-              }`}
-              type="button"
-              style={{ borderColor: button.color }}
-              disabled={button.missing}
-              onClick={() =>
-                void playSoundboardButton(button.id)
-                  .then(setState)
-                  .catch((err: unknown) =>
-                    setError(err instanceof Error ? err.message : String(err)),
-                  )
-              }
-            >
-              <span className="soundboard-swatch" style={{ background: button.color }} />
-              <strong>{button.name}</strong>
-              <span className="muted">{button.missing ? "Missing clip" : button.clipName ?? "Clip"}</span>
-            </button>
-          );
-        })}
-      </div>
+      {buttons.length === 0 ? (
+        <p className="muted">No buttons on this page yet. Add some from the main Soundboard tab.</p>
+      ) : (
+        <div className="soundboard-grid compact-grid">
+          {buttons.map((button) => {
+            const voices = (state?.playback.voices ?? []).filter(
+              (voice) => voice.buttonId === button.id,
+            );
+            const playing = voices.some((voice) => voice.status === "playing");
+            const paused = voices.some((voice) => voice.status === "paused");
+            return (
+              <article
+                key={button.id}
+                className={`soundboard-button compact-button ${playing ? "playing" : ""} ${
+                  paused ? "paused" : ""
+                } ${button.missing ? "missing" : ""}`}
+                style={{ borderColor: button.color }}
+              >
+                <button
+                  className="soundboard-trigger"
+                  type="button"
+                  disabled={button.missing}
+                  title={button.missing ? "Clip file is missing" : `Play ${button.name}`}
+                  onClick={() =>
+                    void playSoundboardButton(button.id)
+                      .then(setState)
+                      .catch((err: unknown) =>
+                        setError(err instanceof Error ? err.message : String(err)),
+                      )
+                  }
+                >
+                  <span className="soundboard-swatch" style={{ background: button.color }} />
+                  <strong>{button.name}</strong>
+                  <span className="muted">{button.missing ? "Missing clip" : button.clipName ?? "Clip"}</span>
+                </button>
+                <SoundboardTransport
+                  voices={voices}
+                  looping={button.loopEnabled}
+                  disabled={button.missing}
+                  onPause={() => void pauseSoundboardButton(button.id).then(setState)}
+                  onResume={() => void resumeSoundboardButton(button.id).then(setState)}
+                  onRestart={() => void restartSoundboardButton(button.id).then(setState)}
+                  onStop={() => void stopSoundboardButton(button.id).then(setState)}
+                  onToggleLoop={() =>
+                    void setSoundboardButtonLoop(button.id, !button.loopEnabled).then(setState)
+                  }
+                />
+              </article>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

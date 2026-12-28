@@ -114,25 +114,24 @@ export function AudioMixer() {
           never changes the Windows default recording or playback device.
         </p>
         <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
-          {!running ? (
-            <button
-              className="btn primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => startAudioMixer())}
-            >
-              Start mixer
-            </button>
-          ) : (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => stopAudioMixer())}
-            >
-              Stop mixer
-            </button>
-          )}
+          <button
+            className="btn primary"
+            type="button"
+            disabled={busy || running}
+            title="Start the live microphone and soundboard mixer"
+            onClick={() => void run(() => startAudioMixer())}
+          >
+            Start mixer
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy || !running}
+            title="Stop the mixer"
+            onClick={() => void run(() => stopAudioMixer())}
+          >
+            Stop mixer
+          </button>
           <button
             className="btn"
             type="button"

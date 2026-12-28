@@ -43,6 +43,7 @@ pub struct PlaybackSnapshot {
     pub selection_start: Option<f32>,
     pub selection_end: Option<f32>,
     pub preview_selection: bool,
+    pub looping: bool,
 }
 
 /// Shared playhead state read by the audio thread and the UI watcher.
@@ -56,6 +57,7 @@ pub struct SharedPlayhead {
     selection_end: AtomicU64,
     has_selection: AtomicBool,
     preview_selection: AtomicBool,
+    looping: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -70,6 +72,7 @@ impl SharedPlayhead {
             selection_end: AtomicU64::new(0),
             has_selection: AtomicBool::new(false),
             preview_selection: AtomicBool::new(false),
+            looping: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         }
     }
@@ -91,6 +94,14 @@ impl SharedPlayhead {
     pub fn advance_frames(&self, frames: u64) -> bool {
         let end = self.playback_end_frames();
         let current = self.position_frames.load(Ordering::Acquire);
+        if self.looping.load(Ordering::Acquire) {
+            let start = self.playback_start_frames();
+            let span = end.saturating_sub(start).max(1);
+            let offset = current.saturating_sub(start).saturating_add(frames) % span;
+            self.position_frames
+                .store(start.saturating_add(offset), Ordering::Release);
+            return false;
+        }
         let next = current.saturating_add(frames).min(end);
         self.position_frames.store(next, Ordering::Release);
         next >= end
@@ -106,30 +117,58 @@ impl SharedPlayhead {
         }
     }
 
+    pub fn playback_start_frames(&self) -> u64 {
+        if self.preview_selection.load(Ordering::Acquire)
+            && self.has_selection.load(Ordering::Acquire)
+        {
+            self.selection_start.load(Ordering::Acquire)
+        } else {
+            0
+        }
+    }
+
     pub fn fill_buffer(&self, dst: &mut [f32]) -> usize {
         let samples = self.samples();
         let channels = CHANNELS as usize;
         let frames_wanted = dst.len() / channels;
-        let start = self.position_frames.load(Ordering::Acquire) as usize;
+        if samples.is_empty() || frames_wanted == 0 {
+            dst.fill(0.0);
+            return 0;
+        }
+        let looping = self.looping.load(Ordering::Acquire);
+        let loop_start = self.playback_start_frames() as usize;
         let end = self.playback_end_frames() as usize;
-        if start >= end || samples.is_empty() {
-            dst.fill(0.0);
-            return 0;
+        let mut cursor = self.position_frames.load(Ordering::Acquire) as usize;
+        let mut written = 0usize;
+        while written < frames_wanted {
+            if cursor >= end {
+                if looping && end > loop_start {
+                    cursor = loop_start;
+                } else {
+                    break;
+                }
+            }
+            let available = end.saturating_sub(cursor);
+            if available == 0 {
+                break;
+            }
+            let frames = (frames_wanted - written).min(available);
+            let src_start = cursor * channels;
+            let src_end = src_start + frames * channels;
+            let dst_start = written * channels;
+            if src_end <= samples.len() {
+                dst[dst_start..dst_start + frames * channels]
+                    .copy_from_slice(&samples[src_start..src_end]);
+            } else {
+                break;
+            }
+            written += frames;
+            cursor += frames;
         }
-        let available = end.saturating_sub(start);
-        let frames = frames_wanted.min(available);
-        let src_start = start * channels;
-        let src_end = src_start + frames * channels;
-        if src_end <= samples.len() {
-            dst[..frames * channels].copy_from_slice(&samples[src_start..src_end]);
-        } else {
-            dst.fill(0.0);
-            return 0;
+        if written * channels < dst.len() {
+            dst[written * channels..].fill(0.0);
         }
-        if frames * channels < dst.len() {
-            dst[frames * channels..].fill(0.0);
-        }
-        frames
+        written
     }
 
     pub fn status(&self) -> PlaybackStatus {
@@ -153,6 +192,7 @@ impl SharedPlayhead {
             selection_end: has_selection
                 .then(|| frames_to_seconds(self.selection_end.load(Ordering::Acquire))),
             preview_selection: self.preview_selection.load(Ordering::Acquire),
+            looping: self.looping.load(Ordering::Acquire),
         }
     }
 }
@@ -261,6 +301,7 @@ impl PlaybackEngine {
         self.playhead
             .preview_selection
             .store(false, Ordering::Release);
+        self.playhead.looping.store(false, Ordering::Release);
         *self.playhead.status.lock() = PlaybackStatus::Stopped;
         Ok(self.playhead.snapshot())
     }
@@ -325,6 +366,11 @@ impl PlaybackEngine {
                     .store(false, Ordering::Release);
             }
         }
+        self.playhead.snapshot()
+    }
+
+    pub fn set_looping(&self, looping: bool) -> PlaybackSnapshot {
+        self.playhead.looping.store(looping, Ordering::Release);
         self.playhead.snapshot()
     }
 
@@ -629,6 +675,21 @@ mod tests {
         let written = engine.mock_sink().unwrap().written();
         assert_eq!(written.len(), samples.len());
         assert_eq!(written, samples);
+        engine.shutdown();
+    }
+
+    #[test]
+    fn looping_preview_wraps_instead_of_stopping() {
+        let engine = PlaybackEngine::mock();
+        engine.load(tone(960)).unwrap();
+        engine.set_looping(true);
+        engine.play().unwrap();
+        engine.pump_mock(960).unwrap();
+        engine.pump_mock(480).unwrap();
+        let snapshot = engine.snapshot();
+        assert_eq!(snapshot.status, "playing");
+        assert!(snapshot.looping);
+        assert!(snapshot.position_seconds < 0.02);
         engine.shutdown();
     }
 }

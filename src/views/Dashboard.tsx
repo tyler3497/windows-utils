@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Star } from "lucide-react";
 import { EmptyState } from "../components/EmptyState";
 import { moduleIcon } from "../components/NavRail";
 import { updateStatusLabel, updateStatusMessage } from "../components/UpdateBanner";
@@ -267,7 +268,7 @@ function ModuleStrip({
                 }
                 onClick={() => onToggleFavorite(module.id)}
               >
-                {favoriteIds.includes(module.id) ? "★" : "☆"}
+                <Star size={14} fill={favoriteIds.includes(module.id) ? "currentColor" : "none"} />
               </button>
             </div>
           ))}
@@ -309,7 +310,7 @@ function ModuleCard({
           aria-label={favorite ? `Remove ${module.name} from favorites` : `Add ${module.name} to favorites`}
           onClick={onToggleFavorite}
         >
-          {favorite ? "★" : "☆"}
+          <Star size={14} fill={favorite ? "currentColor" : "none"} />
         </button>
       </div>
     </section>

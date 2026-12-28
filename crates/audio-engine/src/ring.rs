@@ -1,9 +1,10 @@
 //! Lock-free rolling capture buffer.
 //!
-//! The physical allocation always holds [`MAX_DURATION_SECS`] of 48 kHz stereo
-//! `f32`. The logical window is configurable from [`MIN_DURATION_SECS`] to
-//! [`MAX_DURATION_SECS`]. Writers never block readers: a snapshot copies the
-//! current window and retries if the writer wrapped over the copied region.
+//! The physical allocation matches the configured duration, from
+//! [`MIN_DURATION_SECS`] to [`MAX_DURATION_SECS`] of 48 kHz stereo `f32`.
+//! Writers never block readers: a snapshot copies the current window and
+//! retries if the writer wrapped over the copied region. Growing or shrinking
+//! the window happens by constructing a new buffer off the audio thread.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
@@ -11,8 +12,11 @@ use crate::error::{EngineError, EngineResult};
 use crate::format::{CHANNELS, SAMPLE_RATE};
 
 pub const MIN_DURATION_SECS: u32 = 5;
-pub const MAX_DURATION_SECS: u32 = 15;
+pub const MAX_DURATION_SECS: u32 = 300;
 pub const DEFAULT_DURATION_SECS: u32 = 10;
+/// Bytes per second for 48 kHz stereo `f32` PCM.
+pub const BYTES_PER_SECOND: usize =
+    SAMPLE_RATE as usize * CHANNELS as usize * std::mem::size_of::<f32>();
 
 const FRAME_SAMPLES: usize = CHANNELS as usize;
 
@@ -28,7 +32,7 @@ pub struct RollingBuffer {
 impl RollingBuffer {
     pub fn new(duration_secs: u32) -> EngineResult<Self> {
         let duration_secs = clamp_duration(duration_secs)?;
-        let capacity_samples = samples_for_duration(MAX_DURATION_SECS);
+        let capacity_samples = samples_for_duration(duration_secs);
         let mut samples = Vec::with_capacity(capacity_samples);
         samples.resize_with(capacity_samples, || AtomicU32::new(0));
         Ok(Self {
@@ -46,6 +50,11 @@ impl RollingBuffer {
 
     pub fn set_duration_secs(&self, duration_secs: u32) -> EngineResult<()> {
         let duration_secs = clamp_duration(duration_secs)?;
+        if samples_for_duration(duration_secs) > self.capacity_samples {
+            return Err(EngineError::Message(
+                "rolling buffer must be reallocated to grow the capture window".into(),
+            ));
+        }
         self.duration_secs.store(duration_secs, Ordering::Release);
         let logical = self.logical_capacity();
         let filled = self.filled.load(Ordering::Acquire);
@@ -56,7 +65,7 @@ impl RollingBuffer {
     }
 
     pub fn logical_capacity(&self) -> usize {
-        samples_for_duration(self.duration_secs())
+        samples_for_duration(self.duration_secs()).min(self.capacity_samples)
     }
 
     pub fn filled_samples(&self) -> usize {
@@ -169,16 +178,17 @@ mod tests {
     }
 
     #[test]
-    fn default_allocation_matches_max_window() {
+    fn allocation_matches_requested_window() {
         let buffer = RollingBuffer::new(DEFAULT_DURATION_SECS).unwrap();
         assert_eq!(buffer.duration_secs(), 10);
         assert_eq!(
             buffer.allocated_bytes(),
-            bytes_for_duration(MAX_DURATION_SECS)
+            bytes_for_duration(DEFAULT_DURATION_SECS)
         );
         assert!((bytes_for_duration(5) as f32 / 1_000_000.0 - 1.92).abs() < 0.05);
         assert!((bytes_for_duration(10) as f32 / 1_000_000.0 - 3.84).abs() < 0.05);
-        assert!((bytes_for_duration(15) as f32 / 1_000_000.0 - 5.76).abs() < 0.05);
+        assert!((bytes_for_duration(300) as f32 / 1_000_000.0 - 115.2).abs() < 0.2);
+        assert_eq!(BYTES_PER_SECOND, 384_000);
     }
 
     #[test]
@@ -216,10 +226,7 @@ mod tests {
         buffer.clear();
         assert_eq!(buffer.filled_samples(), 0);
         assert!(buffer.snapshot().is_empty());
-        assert_eq!(
-            buffer.allocated_bytes(),
-            bytes_for_duration(MAX_DURATION_SECS)
-        );
+        assert_eq!(buffer.allocated_bytes(), bytes_for_duration(5));
     }
 
     #[test]
@@ -239,11 +246,12 @@ mod tests {
     #[test]
     fn rejects_out_of_range_duration() {
         assert!(RollingBuffer::new(4).is_err());
-        assert!(RollingBuffer::new(16).is_err());
+        assert!(RollingBuffer::new(301).is_err());
         let buffer = RollingBuffer::new(10).unwrap();
         assert!(buffer.set_duration_secs(3).is_err());
-        buffer.set_duration_secs(15).unwrap();
-        assert_eq!(buffer.duration_secs(), 15);
+        buffer.set_duration_secs(5).unwrap();
+        assert_eq!(buffer.duration_secs(), 5);
+        assert!(buffer.set_duration_secs(30).is_err());
     }
 
     #[test]
@@ -256,5 +264,12 @@ mod tests {
         let snapshot = buffer.snapshot();
         let expected_start = (frames - SAMPLE_RATE as usize * 5) as f32;
         assert_eq!(snapshot[0], expected_start);
+    }
+
+    #[test]
+    fn five_minute_window_accepts_max_duration() {
+        let buffer = RollingBuffer::new(MAX_DURATION_SECS).unwrap();
+        assert_eq!(buffer.duration_secs(), 300);
+        assert_eq!(buffer.allocated_bytes(), bytes_for_duration(300));
     }
 }

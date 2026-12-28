@@ -143,7 +143,7 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
       {
         key: "bufferDurationSeconds",
         label: "Replay buffer duration",
-        description: "Seconds of audio kept in the rolling Instant Replay buffer (5–15).",
+        description: "Seconds of audio kept in the rolling Instant Replay buffer (5–300).",
         kind: "integer",
         default: 10,
       },
@@ -724,6 +724,7 @@ let previewPlayback: PlaybackSnapshot = {
   selectionStart: null,
   selectionEnd: null,
   previewSelection: false,
+  looping: false,
 };
 
 function previewEditorState(): ClipEditorState {
@@ -948,6 +949,14 @@ export async function setAudioPreviewSelection(
     return previewPlayback;
   }
   return call<PlaybackSnapshot>("set_audio_preview_selection", { start, end });
+}
+
+export async function setAudioPreviewLoop(looping: boolean): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, looping };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("set_audio_preview_loop", { looping });
 }
 
 export async function previewAudioSelection(): Promise<PlaybackSnapshot> {

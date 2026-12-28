@@ -1,3 +1,12 @@
+import {
+  AudioLines,
+  CirclePlay,
+  House,
+  Info,
+  LayoutGrid,
+  Settings,
+  Speaker,
+} from "lucide-react";
 import type { AppRoute, ModuleInfo } from "../types";
 
 interface NavRailProps {
@@ -7,17 +16,17 @@ interface NavRailProps {
   onNavigate: (route: AppRoute) => void;
 }
 
-const CORE_ITEMS: { route: AppRoute; label: string; icon: string }[] = [
-  { route: "dashboard", label: "Dashboard", icon: "⌂" },
-  { route: "settings", label: "Settings", icon: "⚙" },
-  { route: "about", label: "About", icon: "ℹ" },
+const CORE_ITEMS: { route: AppRoute; label: string; icon: typeof House }[] = [
+  { route: "dashboard", label: "Dashboard", icon: House },
+  { route: "settings", label: "Settings", icon: Settings },
+  { route: "about", label: "About", icon: Info },
 ];
 
-export function moduleIcon(icon: string): string {
-  if (icon === "speaker") return "♪";
-  if (icon === "play") return "▶";
-  if (icon === "waveform") return "◉";
-  return "▣";
+export function moduleIcon(icon: string) {
+  if (icon === "speaker") return <Speaker size={16} />;
+  if (icon === "play") return <CirclePlay size={16} />;
+  if (icon === "waveform") return <AudioLines size={16} />;
+  return <LayoutGrid size={16} />;
 }
 
 export function NavRail({ route, modules, favoriteIds, onNavigate }: NavRailProps) {
@@ -41,20 +50,23 @@ export function NavRail({ route, modules, favoriteIds, onNavigate }: NavRailProp
 
       <nav className="stack" style={{ gap: 4 }} aria-label="Hub">
         <div className="nav-section-label">Hub</div>
-        {CORE_ITEMS.map((item) => (
-          <button
-            key={item.route}
-            type="button"
-            className={`nav-item ${route === item.route ? "active" : ""}`}
-            aria-current={route === item.route ? "page" : undefined}
-            onClick={() => onNavigate(item.route)}
-          >
-            <span className="nav-icon" aria-hidden="true">
-              {item.icon}
-            </span>
-            {item.label}
-          </button>
-        ))}
+        {CORE_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.route}
+              type="button"
+              className={`nav-item ${route === item.route ? "active" : ""}`}
+              aria-current={route === item.route ? "page" : undefined}
+              onClick={() => onNavigate(item.route)}
+            >
+              <span className="nav-icon" aria-hidden="true">
+                <Icon size={16} />
+              </span>
+              {item.label}
+            </button>
+          );
+        })}
       </nav>
 
       {favorites.length > 0 ? (

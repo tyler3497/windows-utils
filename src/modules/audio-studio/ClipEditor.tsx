@@ -1,5 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Pause,
+  Play,
+  Repeat,
+  SkipBack,
+  SkipForward,
+  Square,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
+import { IconButton } from "../../components/IconButton";
+import {
+  clampGainDb,
+  dbToGain,
+  gainToDb,
+  MAX_GAIN_DB,
+  MIN_GAIN_DB,
+  SLIDER_MAX_GAIN_DB,
+  WARN_GAIN_DB,
+} from "../../lib/audioMath";
 import {
   deleteAudioClip,
   exportAudioClip,
@@ -9,6 +29,7 @@ import {
   pauseAudioPreview,
   playAudioPreview,
   previewAudioSelection,
+  setAudioPreviewLoop,
   saveAudioClip,
   saveAudioClipAs,
   seekAudioPreview,
@@ -51,6 +72,8 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
   const [soundboardPages, setSoundboardPages] = useState<SoundboardPage[]>([]);
   const [soundboardPageId, setSoundboardPageId] = useState("");
   const previewTimer = useMemo(() => ({ current: 0 as number | undefined }), []);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [gainDraftDb, setGainDraftDb] = useState(0);
 
   const selected = state?.selected ?? null;
   const refresh = useCallback(async () => {
@@ -131,6 +154,8 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
     setSelectionStart(null);
     setSelectionEnd(null);
     setPlayhead(0);
+    setLoopEnabled(false);
+    void setAudioPreviewLoop(false);
   }, [selected?.id]);
 
   async function run(action: () => Promise<ClipEditorState>) {
@@ -172,12 +197,48 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
   const renderedDuration = selected
     ? selected.renderedDurationSeconds || selected.durationSeconds
     : 0;
-  const gainDb = draftRecipe.gain <= 0.000001 ? -60 : 20 * Math.log10(draftRecipe.gain);
+  const gainDb = gainToDb(draftRecipe.gain);
+  const playing = state?.playback.status === "playing";
+  const paused = state?.playback.status === "paused";
 
   const hasSelection =
     selectionStart != null && selectionEnd != null && selectionEnd - selectionStart > 0.005;
 
   const filtered = useMemo(() => state?.clips ?? [], [state?.clips]);
+
+  useEffect(() => {
+    setGainDraftDb(Number(gainDb.toFixed(1)));
+  }, [gainDb, selected?.id]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) {
+        return;
+      }
+      if (!selected || selected.missing) {
+        return;
+      }
+      if (event.code === "Space") {
+        event.preventDefault();
+        if (playing) {
+          void pauseAudioPreview();
+        } else {
+          void playAudioPreview().then((playback) => setPlayhead(playback.positionSeconds));
+        }
+      } else if (event.key === "Home") {
+        event.preventDefault();
+        setPlayhead(0);
+        void seekAudioPreview(0);
+      } else if (event.key === "End") {
+        event.preventDefault();
+        setPlayhead(renderedDuration);
+        void seekAudioPreview(renderedDuration);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected, playing, renderedDuration]);
 
   return (
     <div className="clip-editor">
@@ -295,89 +356,131 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                       void setAudioPreviewSelection(start, end);
                     }}
                   />
+                  <div className="transport-bar">
+                    <div className="transport-group">
+                      <IconButton
+                        label="Skip to start (Home)"
+                        icon={<SkipBack size={18} />}
+                        disabled={busy}
+                        onClick={() => {
+                          setPlayhead(0);
+                          void seekAudioPreview(0);
+                        }}
+                      />
+                      <IconButton
+                        label={playing ? "Pause (Space)" : "Play (Space)"}
+                        icon={playing ? <Pause size={18} /> : <Play size={18} />}
+                        primary
+                        disabled={busy}
+                        onClick={() => {
+                          if (playing) {
+                            void pauseAudioPreview();
+                          } else {
+                            void playAudioPreview().then((playback) =>
+                              setPlayhead(playback.positionSeconds),
+                            );
+                          }
+                        }}
+                      />
+                      <IconButton
+                        label="Stop"
+                        icon={<Square size={18} />}
+                        disabled={busy || (!playing && !paused)}
+                        onClick={() => void stopAudioPreview()}
+                      />
+                      <IconButton
+                        label="Skip to end (End)"
+                        icon={<SkipForward size={18} />}
+                        disabled={busy}
+                        onClick={() => {
+                          setPlayhead(renderedDuration);
+                          void seekAudioPreview(renderedDuration);
+                        }}
+                      />
+                      <IconButton
+                        label={loopEnabled ? "Loop on" : "Loop off"}
+                        icon={<Repeat size={18} />}
+                        active={loopEnabled}
+                        disabled={busy}
+                        onClick={() => {
+                          const next = !loopEnabled;
+                          setLoopEnabled(next);
+                          void setAudioPreviewLoop(next);
+                        }}
+                      />
+                      <button
+                        className="btn"
+                        type="button"
+                        disabled={!hasSelection || busy}
+                        title="Play the selected range"
+                        onClick={() => void previewAudioSelection()}
+                      >
+                        Play selection
+                      </button>
+                    </div>
+                    <div className="time-readout" aria-live="off">
+                      {formatTime(playhead)} / {formatTime(renderedDuration)}
+                    </div>
+                    <div className="transport-group">
+                      <IconButton
+                        label="Zoom in"
+                        icon={<ZoomIn size={18} />}
+                        onClick={() => {
+                          const span = Math.max(0.05, (viewEnd - viewStart) / 2);
+                          const center = (viewStart + viewEnd) / 2;
+                          setViewStart(Math.max(0, center - span / 2));
+                          setViewEnd(Math.min(renderedDuration, center + span / 2));
+                        }}
+                      />
+                      <IconButton
+                        label="Zoom out"
+                        icon={<ZoomOut size={18} />}
+                        onClick={() => {
+                          const span = Math.min(
+                            renderedDuration,
+                            Math.max(0.05, (viewEnd - viewStart) * 2),
+                          );
+                          const center = (viewStart + viewEnd) / 2;
+                          setViewStart(Math.max(0, center - span / 2));
+                          setViewEnd(Math.min(renderedDuration, center + span / 2));
+                        }}
+                      />
+                      <button
+                        className="btn"
+                        type="button"
+                        title="Scroll the waveform left"
+                        onClick={() => {
+                          const span = viewEnd - viewStart;
+                          setViewStart(Math.max(0, viewStart - span * 0.5));
+                          setViewEnd(Math.min(renderedDuration, viewStart - span * 0.5 + span));
+                        }}
+                      >
+                        Scroll left
+                      </button>
+                      <button
+                        className="btn"
+                        type="button"
+                        title="Scroll the waveform right"
+                        onClick={() => {
+                          const span = viewEnd - viewStart;
+                          const nextStart = Math.min(
+                            Math.max(0, renderedDuration - span),
+                            viewStart + span * 0.5,
+                          );
+                          setViewStart(nextStart);
+                          setViewEnd(Math.min(renderedDuration, nextStart + span));
+                        }}
+                      >
+                        Scroll right
+                      </button>
+                    </div>
+                  </div>
                   <div className="row">
                     <span className="muted">
-                      {formatTime(selectionStart ?? 0)} –{" "}
-                    {formatTime(selectionEnd ?? renderedDuration)}
+                      Selection {formatTime(selectionStart ?? 0)} –{" "}
+                      {formatTime(selectionEnd ?? renderedDuration)}
                     </span>
-                    <span className="muted">Playhead {formatTime(playhead)}</span>
-                  </div>
-                  <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => {
-                        const span = Math.max(0.05, (viewEnd - viewStart) / 2);
-                        const center = (viewStart + viewEnd) / 2;
-                        setViewStart(Math.max(0, center - span / 2));
-                        setViewEnd(Math.min(renderedDuration, center + span / 2));
-                      }}
-                    >
-                      Zoom in
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => {
-                        const span = Math.min(
-                          renderedDuration,
-                          Math.max(0.05, (viewEnd - viewStart) * 2),
-                        );
-                        const center = (viewStart + viewEnd) / 2;
-                        setViewStart(Math.max(0, center - span / 2));
-                        setViewEnd(Math.min(renderedDuration, center + span / 2));
-                      }}
-                    >
-                      Zoom out
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => {
-                        const span = viewEnd - viewStart;
-                        setViewStart(Math.max(0, viewStart - span * 0.5));
-                        setViewEnd(Math.min(renderedDuration, viewStart - span * 0.5 + span));
-                      }}
-                    >
-                      Scroll left
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => {
-                        const span = viewEnd - viewStart;
-                        const nextStart = Math.min(
-                          Math.max(0, renderedDuration - span),
-                          viewStart + span * 0.5,
-                        );
-                        setViewStart(nextStart);
-                        setViewEnd(Math.min(renderedDuration, nextStart + span));
-                      }}
-                    >
-                      Scroll right
-                    </button>
-                    <button
-                      className="btn primary"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void playAudioPreview().then((playback) => setPlayhead(playback.positionSeconds))}
-                    >
-                      Play
-                    </button>
-                    <button className="btn" type="button" onClick={() => void pauseAudioPreview()}>
-                      Pause
-                    </button>
-                    <button className="btn" type="button" onClick={() => void stopAudioPreview()}>
-                      Stop
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      disabled={!hasSelection}
-                      onClick={() => void previewAudioSelection()}
-                    >
-                      Preview selection
-                    </button>
+                    <span className="muted">Space play/pause · Home/End skip</span>
                   </div>
                 </>
               )}
@@ -444,10 +547,10 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   <input
                     id="clip-gain"
                     type="range"
-                    min={-60}
-                    max={12}
+                    min={MIN_GAIN_DB}
+                    max={SLIDER_MAX_GAIN_DB}
                     step={0.1}
-                    value={gainDb}
+                    value={Math.min(SLIDER_MAX_GAIN_DB, Math.max(MIN_GAIN_DB, gainDb))}
                     disabled={selected.missing}
                     onChange={(event) =>
                       previewRecipe({
@@ -459,17 +562,21 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   <input
                     aria-label="Volume in decibels"
                     type="number"
-                    min={-60}
-                    max={12}
+                    min={MIN_GAIN_DB}
+                    max={MAX_GAIN_DB}
                     step={0.1}
-                    value={Number(gainDb.toFixed(1))}
+                    value={gainDraftDb}
                     disabled={selected.missing}
-                    onChange={(event) =>
-                      previewRecipe({
-                        ...draftRecipe,
-                        gain: dbToGain(Number(event.target.value)),
-                      })
-                    }
+                    onChange={(event) => {
+                      const next = Number(event.target.value);
+                      setGainDraftDb(next);
+                      if (Number.isFinite(next)) {
+                        previewRecipe({
+                          ...draftRecipe,
+                          gain: dbToGain(clampGainDb(next)),
+                        });
+                      }
+                    }}
                   />
                   <button
                     className="btn"
@@ -488,6 +595,12 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                     Peak normalize
                   </button>
                 </div>
+                {gainDb > WARN_GAIN_DB ? (
+                  <div className="banner warn-banner" role="status">
+                    Gain is above +12 dB. Output can distort, clip, and become extremely loud. Rendered
+                    audio is hard-clipped to full scale.
+                  </div>
+                ) : null}
               </div>
               <div className="field">
                 <label htmlFor="clip-fade-in">Fade-in ({draftRecipe.fadeInSeconds.toFixed(2)}s)</label>
@@ -858,11 +971,4 @@ function ClipMetaForm({
       </div>
     </section>
   );
-}
-
-function dbToGain(db: number): number {
-  if (db <= -60) {
-    return 0;
-  }
-  return Math.min(4, Math.max(0, 10 ** (db / 20)));
 }

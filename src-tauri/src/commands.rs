@@ -631,6 +631,14 @@ pub fn preview_audio_selection(state: State<AppState>) -> CommandResult<Playback
 }
 
 #[tauri::command]
+pub fn set_audio_preview_loop(
+    state: State<AppState>,
+    looping: bool,
+) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.set_preview_loop(looping)?)
+}
+
+#[tauri::command]
 pub fn get_audio_playback_state(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
     Ok(state.audio_studio.playback_snapshot())
 }
@@ -1063,14 +1071,14 @@ pub fn open_audio_studio_folder(state: State<AppState>) -> CommandResult<()> {
 }
 
 #[tauri::command]
-pub fn open_compact_soundboard(app: AppHandle) -> CommandResult<()> {
+pub async fn open_compact_soundboard(app: AppHandle) -> CommandResult<()> {
     compact::open_compact_soundboard(&app).map_err(CommandError::new)?;
     tray::refresh_tray(&app);
     Ok(())
 }
 
 #[tauri::command]
-pub fn close_compact_soundboard(app: AppHandle) -> CommandResult<()> {
+pub async fn close_compact_soundboard(app: AppHandle) -> CommandResult<()> {
     compact::close_compact_soundboard(&app);
     tray::refresh_tray(&app);
     Ok(())

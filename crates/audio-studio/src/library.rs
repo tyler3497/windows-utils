@@ -616,7 +616,7 @@ impl ClipLibrary {
             [],
             |row| {
                 Ok(crate::board::SoundboardSettings {
-                    master_volume: row.get::<_, f64>(0)? as f32,
+                    master_volume: audio_engine::clamp_soundboard_volume(row.get::<_, f64>(0)? as f32),
                     overlap_mode: row.get(1)?,
                     output_device_id: row.get(2)?,
                     stop_all_hotkey: row.get(3)?,
@@ -1021,7 +1021,7 @@ fn row_to_button(row: &rusqlite::Row<'_>) -> rusqlite::Result<crate::board::Soun
         icon: row.get(4)?,
         clip_id: row.get(5)?,
         hotkey: row.get(6)?,
-        volume: row.get::<_, f64>(7)? as f32,
+        volume: audio_engine::clamp_soundboard_volume(row.get::<_, f64>(7)? as f32),
         loop_enabled: row.get::<_, i64>(8)? != 0,
         overlap_mode: row.get(9)?,
         sort_order: row.get::<_, i64>(10)? as i32,
@@ -1269,7 +1269,7 @@ mod tests {
         assert!(!loaded.edit_recipe.preserve_pitch);
         assert!((loaded.edit_recipe.pitch_semitones + 2.0).abs() < f32::EPSILON);
         assert!((loaded.edit_recipe.pitch_cents - 15.0).abs() < f32::EPSILON);
-        assert!((loaded.edit_recipe.gain - 0.7).abs() < f32::EPSILON);
+        assert!((loaded.edit_recipe.gain - 0.7).abs() < f64::EPSILON);
         let window = library.compact_soundboard_window().unwrap();
         assert_eq!(window.x, Some(40));
         assert_eq!(window.width, 400);

@@ -514,12 +514,12 @@ function AudioStudioSettingsSection() {
       <h2>Audio Studio</h2>
       <div className="field">
         <label htmlFor="studio-settings-duration">Replay buffer duration (seconds)</label>
-        <span className="muted">Keep between 5 and 15 seconds of audio in the rolling buffer.</span>
+        <span className="muted">Keep between 5 seconds and 5 minutes of audio in the rolling buffer.</span>
         <input
           id="studio-settings-duration"
           type="number"
           min={5}
-          max={15}
+          max={300}
           value={Number(values.bufferDurationSeconds ?? 10)}
           onChange={(event) =>
             setValues({ ...values, bufferDurationSeconds: Number(event.target.value) })

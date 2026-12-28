@@ -87,6 +87,7 @@ export function AudioSwitcherView(_props: ModuleViewProps) {
           className="btn primary switch-button"
           type="button"
           disabled={busy}
+          title="Switch between Device A and Device B"
           onClick={() => void run(() => toggleAudioOutput())}
         >
           Switch

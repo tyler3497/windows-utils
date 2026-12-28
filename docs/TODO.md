@@ -71,6 +71,7 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] Audio Studio Milestone 4: real-time microphone + soundboard mixer, meters, limiter, and local monitoring
 - [x] Audio Studio Milestone 5: virtual microphone via virtual audio cable
 - [x] Audio Studio Milestone 6: clip speed/pitch/volume tools, compact soundboard, tray, settings, hardening, and 0.2.0 release
+- [x] Audio Studio 0.2.1: compact window deadlock fix, editor transport, gain/volume/buffer range, and UI polish
 - [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
 - [ ] Optional later: crash diagnostics UI and log export
 
@@ -97,6 +98,8 @@ These checks need a real Windows desktop with audio hardware. They are not cover
 - [ ] Star a module, open another module, restart the app, and confirm favorites and recently used survive
 - [ ] Tab through navigation, Dashboard actions, Settings controls, and the update banner and confirm a visible focus ring
 - [ ] Exit from the tray and confirm the process ends without leaving a stuck shortcut or tray icon
+- [ ] Open the compact soundboard from the Soundboard tab and the tray, confirm it renders, stays always-on-top, closes independently, and reopens with the remembered size and position
+- [ ] Confirm the main window stays interactive while the compact soundboard is open
 
 ## `v0.1.0` release checklist
 
