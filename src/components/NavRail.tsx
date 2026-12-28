@@ -16,6 +16,7 @@ const CORE_ITEMS: { route: AppRoute; label: string; icon: string }[] = [
 export function moduleIcon(icon: string): string {
   if (icon === "speaker") return "♪";
   if (icon === "play") return "▶";
+  if (icon === "waveform") return "◉";
   return "▣";
 }
 

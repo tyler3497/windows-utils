@@ -62,4 +62,16 @@ impl From<youtube_service::RouterError> for CommandError {
     }
 }
 
+impl From<audio_studio::StudioError> for CommandError {
+    fn from(value: audio_studio::StudioError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+impl From<audio_engine::EngineError> for CommandError {
+    fn from(value: audio_engine::EngineError) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
 pub type CommandResult<T> = Result<T, CommandError>;

@@ -2,7 +2,7 @@
 
 A modern, lightweight, modular Windows 10/11 desktop utility hub built with **Rust**, **Tauri 2**, **React**, **TypeScript**, and **Tailwind CSS**.
 
-The hub ships two isolated modules today: an audio output switcher and a YouTube player that can use a different playback device from the rest of Windows. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
+The hub ships three isolated modules today: an audio output switcher, a YouTube player that can use a different playback device from the rest of Windows, and Audio Studio Instant Replay. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
 
 ## Features
 
@@ -11,6 +11,7 @@ The hub ships two isolated modules today: an audio output switcher and a YouTube
 - Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
 - Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
 - YouTube Player: official IFrame playback with independent per-process output routing
+- Audio Studio: Instant Replay capture from system output, a single application, or a microphone, with a global Save Replay hotkey
 - System tray, minimize-to-tray, start minimized, and launch at Windows startup
 - Signed GitHub Releases updater with stable and preview channels
 - Module isolation: a failed backend module or frontend view does not take down the rest of the hub
@@ -28,6 +29,8 @@ windows-utils/
     audio-switcher/         Module 1: audio device switcher
     youtube-service/        YouTube URL parsing + ProcessAudioRouter mock and Windows backend
     youtube-player/         Module 2: YouTube player with independent output routing
+    audio-engine/           WASAPI capture, rolling buffer, format conversion
+    audio-studio/           Module 3: Audio Studio Instant Replay
   docs/
     ARCHITECTURE.md
     ADDING_A_MODULE.md
@@ -51,6 +54,20 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for workspace boundaries, regis
 - [Node.js](https://nodejs.org/) 20+
 - Microsoft C++ Build Tools with the Desktop development with C++ workload
 - Microsoft Edge WebView2 (already present on current Windows 10/11)
+
+## Audio Studio capture notes
+
+Instant Replay uses WASAPI. **System Output** records whatever is playing on a selected render device through shared-mode loopback. **Microphone** records a selected input endpoint. **Individual Application** uses Windows process loopback (`ActivateAudioInterfaceAsync`) on Windows 10 build 20348 and later. None of these modes change the Windows default playback or recording device.
+
+A virtual audio cable is optional. Use one when you want to isolate an app onto a dedicated endpoint, capture a mix that is not the current default device, or work around a machine that has no usable loopback/render endpoint (some servers and VMs).
+
+1. Install a virtual cable such as [VB-Audio Virtual Cable](https://vb-audio.com/Cable/).
+2. Reboot if the installer asks, then confirm Windows Sound settings lists **CABLE Input** (playback) and **CABLE Output** (recording).
+3. To capture one app without recording everything else, set that app's output device to **CABLE Input**.
+4. In Audio Studio, choose **System Output** and select **CABLE Input**, or choose **Microphone** and select **CABLE Output**.
+5. Start capture, then play audio through the cable. Save Replay writes a WAV under `%APPDATA%\WindowsUtils\audio\originals\`.
+
+Leave the Windows default device unchanged if you still want other apps to play through speakers or headphones. Route only the source you want to record.
 
 ## Development
 

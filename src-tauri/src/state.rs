@@ -2,11 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use audio_service::AudioService;
+use audio_studio::AudioStudioController;
 use audio_switcher::AudioSwitcherController;
 use module_api::{ModuleContext, ModuleManager};
 use parking_lot::Mutex;
 use windows_utils_core::{Database, EventBus};
 use youtube_player::YoutubePlayerController;
+
+use crate::shortcut::ShortcutRegistry;
 
 use crate::updater::UpdateCheckResult;
 
@@ -22,7 +25,9 @@ pub struct AppState {
     pub audio: Arc<dyn AudioService>,
     pub audio_switcher: Arc<AudioSwitcherController>,
     pub youtube_player: Arc<YoutubePlayerController>,
+    pub audio_studio: Arc<AudioStudioController>,
     pub shortcut_status: Mutex<ShortcutStatus>,
+    pub shortcut_registry: Mutex<ShortcutRegistry>,
     pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
     pub last_update_check: Mutex<Option<UpdateCheckResult>>,
 }
@@ -46,6 +51,7 @@ impl AppState {
         audio: Arc<dyn AudioService>,
         audio_switcher: Arc<AudioSwitcherController>,
         youtube_player: Arc<YoutubePlayerController>,
+        audio_studio: Arc<AudioStudioController>,
     ) -> Self {
         Self {
             db,
@@ -59,7 +65,9 @@ impl AppState {
             audio,
             audio_switcher,
             youtube_player,
+            audio_studio,
             shortcut_status: Mutex::new(ShortcutStatus::default()),
+            shortcut_registry: Mutex::new(ShortcutRegistry::new()),
             pending_update: Mutex::new(None),
             last_update_check: Mutex::new(None),
         }

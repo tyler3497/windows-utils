@@ -177,3 +177,68 @@ export const DEFAULT_YOUTUBE_PLAYER_SETTINGS: YoutubePlayerSettings = {
   rememberedOutputDevice: null,
   volume: 80,
 };
+
+export type AudioStudioCaptureMode = "systemOutput" | "application" | "microphone";
+export type AudioStudioCaptureStatus = "idle" | "capturing" | "paused" | "recovering" | "error";
+export type AudioStudioDeviceFlow = "render" | "capture";
+
+export interface AudioStudioSettings {
+  bufferDurationSeconds: number;
+  captureMode: AudioStudioCaptureMode;
+  captureDeviceId: string | null;
+  captureProcessId: number | null;
+  followDefaultDevice: boolean;
+  saveReplayHotkey: string;
+  saveReplayHotkeyEnabled: boolean;
+  autoOpenEditorOnSave: boolean;
+}
+
+export interface AudioStudioDevice {
+  id: string;
+  name: string;
+  flow: AudioStudioDeviceFlow;
+  isDefault: boolean;
+  isAvailable: boolean;
+}
+
+export interface AudioStudioApp {
+  pid: number;
+  name: string;
+  exe: string;
+  sessionPids: number[];
+}
+
+export interface SavedReplay {
+  filename: string;
+  path: string;
+  timestamp: string;
+  durationSeconds: number;
+  source: string;
+}
+
+export interface AudioStudioState {
+  settings: AudioStudioSettings;
+  captureStatus: AudioStudioCaptureStatus | string;
+  bufferFill: number;
+  bufferSeconds: number;
+  renderDevices: AudioStudioDevice[];
+  captureDevices: AudioStudioDevice[];
+  apps: AudioStudioApp[];
+  recordings: SavedReplay[];
+  lastError: string | null;
+  lastNotice: string | null;
+  lastSaved: SavedReplay | null;
+  shortcutRegistered: boolean;
+  shortcutError: string | null;
+}
+
+export const DEFAULT_AUDIO_STUDIO_SETTINGS: AudioStudioSettings = {
+  bufferDurationSeconds: 10,
+  captureMode: "systemOutput",
+  captureDeviceId: null,
+  captureProcessId: null,
+  followDefaultDevice: true,
+  saveReplayHotkey: "Ctrl+Alt+R",
+  saveReplayHotkeyEnabled: true,
+  autoOpenEditorOnSave: false,
+};

@@ -13,6 +13,8 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
 | `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
 | `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
+| `crates/audio-engine` | WASAPI capture, device/session enumeration, rolling replay buffer |
+| `crates/audio-studio` | Module 3, depends on `module-api` + `audio-engine` |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
 Rules:
@@ -26,7 +28,7 @@ Rules:
 
 1. The Tauri `setup` hook resolves the app data directory and opens `settings.db`.
 2. The host constructs shared services. Phase 2 injects the Windows Core Audio `AudioService`. Phase 3 injects the Windows `ProcessAudioRouter`.
-3. The host registers `AudioSwitcherModule` and `YoutubePlayerModule` with `ModuleManager`.
+3. The host registers `AudioSwitcherModule`, `YoutubePlayerModule`, and `AudioStudioModule` with `ModuleManager`.
 4. `ModuleManager::init_all` initializes each module inside `catch_unwind`. A failed or panicking module is recorded and the remaining modules still start.
 5. The frontend calls `get_module_catalog` on startup and builds:
    - left-rail module items
@@ -39,6 +41,7 @@ UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherC
                                       |
                                       +--> audio-switcher --> AudioService
                                       +--> youtube-player --> AudioService + ProcessAudioRouter
+                                      +--> audio-studio --> audio-engine (WASAPI capture + ring buffer)
 ```
 
 ## Settings persistence
@@ -53,6 +56,8 @@ The database path is `app_data_dir()/settings.db`. With identifier `WindowsUtils
 Audio switcher settings (`deviceA`, `deviceB`, `fallbackDevice`, `globalShortcut`, `shortcutEnabled`) live in the `audio-switcher` module namespace.
 
 YouTube player settings (`rememberedOutputDevice`, `volume`) live in the `youtube-player` module namespace.
+
+Audio Studio settings (`bufferDurationSeconds`, `captureMode`, `captureDeviceId`, `captureProcessId`, `followDefaultDevice`, `saveReplayHotkey`, `saveReplayHotkeyEnabled`, `autoOpenEditorOnSave`) live in the `audio-studio` module namespace.
 
 Favorite and recent module lists are sanitized on load and save: empty ids and duplicates are dropped, and the recent list is capped at eight entries.
 
@@ -130,6 +135,18 @@ The main Tauri window hosts both the hub UI and the YouTube embed, so they share
 - A short background refresh routes newly discovered WebView2 audio PIDs after the first play command. Already-routed PIDs are left alone so playback is not interrupted.
 - Exit clears every routed PID.
 
+## Audio Studio Instant Replay (Milestone 1)
+
+Audio Studio captures into a lock-free rolling buffer and never writes disk during capture. The internal format is 48 kHz stereo `f32`. Save Replay snapshots the buffer without stopping capture and writes a 32-bit float WAV on a worker thread under `%APPDATA%\WindowsUtils\audio\originals\`.
+
+Capture modes:
+
+- **System Output**: shared-mode WASAPI loopback on a selected render device, with optional follow-default rebind
+- **Individual Application**: `ActivateAudioInterfaceAsync` process loopback for a root PID and its child tree
+- **Microphone**: WASAPI capture on a selected input endpoint
+
+The host shortcut registry maps `AudioSwitcherToggle` and `AudioStudioSaveReplay` independently, rejects duplicate combinations, and unregisters every shortcut on exit. Capture never changes the Windows default playback or recording device.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:
@@ -164,6 +181,14 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `set_youtube_volume` | Persist player volume |
 | `refresh_youtube_audio_routing` | Re-discover WebView2 audio PIDs and re-apply the binding |
 | `clear_youtube_fallback_notice` | Dismiss the disconnect fallback banner |
+| `get_audio_studio_state` | Instant Replay status, devices, apps, recordings |
+| `start_audio_studio_capture` / `stop_audio_studio_capture` | Start or stop rolling capture |
+| `pause_audio_studio_capture` / `resume_audio_studio_capture` | Pause or resume writing to the buffer |
+| `clear_audio_studio_buffer` | Drop buffered audio without stopping capture |
+| `set_audio_studio_buffer_duration` | Change the 5–15 second replay window |
+| `set_audio_studio_capture_source` | Switch system, application, or microphone capture |
+| `save_audio_studio_replay` | Snapshot the buffer and write a WAV on a worker thread |
+| `refresh_audio_studio_sources` | Re-enumerate devices and audio-producing apps |
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |
@@ -175,10 +200,11 @@ Backend module init and shutdown run inside `catch_unwind`. IPC commands return 
 On process exit the host:
 
 1. Clears YouTube per-process audio routing and stops the binding refresh loop
-2. Unregisters the Core Audio `IMMNotificationClient` and joins the monitor thread
-3. Shuts down initialized modules
-4. Checkpoints the SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`)
-5. Unregisters global shortcuts and removes the tray icon
+2. Stops Audio Studio capture and worker threads
+3. Unregisters the Core Audio `IMMNotificationClient` and joins the monitor thread
+4. Shuts down initialized modules
+5. Checkpoints the SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`)
+6. Unregisters global shortcuts and removes the tray icon
 
 React views subscribe through `subscribeSafely`, which unregisters Tauri listeners even if unmount happens before `listen()` resolves. The YouTube seek timer runs only while playback is active.
 
