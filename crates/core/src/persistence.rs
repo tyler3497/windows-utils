@@ -400,6 +400,59 @@ mod tests {
     }
 
     #[test]
+    fn leftover_unregistered_module_settings_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.db");
+
+        {
+            let db = Database::open(&path).unwrap();
+            let mut settings = db.load_app_settings().unwrap();
+            settings.theme = ThemePreference::Dark;
+            settings.toggle_favorite("audio-switcher");
+            settings.toggle_favorite("legacy-module");
+            settings.record_recent("legacy-module");
+            settings.record_recent("youtube-player");
+            db.save_app_settings(&settings).unwrap();
+            db.replace_module_settings(
+                "legacy-module",
+                &json!({
+                    "hotkeysEnabled": true,
+                    "selectedBackend": "windows-uia",
+                    "voiceIsolationHotkey": "Ctrl+Alt+F9",
+                    "studioHotkey": "Ctrl+Alt+F10"
+                }),
+            )
+            .unwrap();
+            db.set_module_setting("audio-switcher", "deviceA", &json!("speakers"))
+                .unwrap();
+            db.flush().unwrap();
+        }
+
+        let db = Database::open(&path).unwrap();
+        db.ping().unwrap();
+        assert_eq!(db.schema_version().unwrap(), 2);
+
+        let loaded = db.load_app_settings().unwrap();
+        assert_eq!(loaded.theme, ThemePreference::Dark);
+        assert_eq!(
+            loaded.favorite_modules,
+            vec!["audio-switcher".to_string(), "legacy-module".to_string()]
+        );
+        assert_eq!(
+            loaded.recent_modules,
+            vec!["youtube-player".to_string(), "legacy-module".to_string()]
+        );
+
+        let leftover = db.get_module_settings("legacy-module").unwrap();
+        assert_eq!(leftover["hotkeysEnabled"], json!(true));
+        assert_eq!(leftover["selectedBackend"], json!("windows-uia"));
+        assert_eq!(
+            db.get_module_setting("audio-switcher", "deviceA").unwrap(),
+            Some(json!("speakers"))
+        );
+    }
+
+    #[test]
     fn empty_keys_are_rejected() {
         let db = Database::open_in_memory().unwrap();
         let err = db

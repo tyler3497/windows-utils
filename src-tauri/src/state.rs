@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use audio_service::AudioService;
 use audio_switcher::AudioSwitcherController;
-use discord_profiles::DiscordProfilesController;
 use module_api::{ModuleContext, ModuleManager};
 use parking_lot::Mutex;
 use windows_utils_core::{Database, EventBus};
@@ -23,7 +22,6 @@ pub struct AppState {
     pub audio: Arc<dyn AudioService>,
     pub audio_switcher: Arc<AudioSwitcherController>,
     pub youtube_player: Arc<YoutubePlayerController>,
-    pub discord_profiles: Arc<DiscordProfilesController>,
     pub shortcut_status: Mutex<ShortcutStatus>,
     pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
     pub last_update_check: Mutex<Option<UpdateCheckResult>>,
@@ -48,7 +46,6 @@ impl AppState {
         audio: Arc<dyn AudioService>,
         audio_switcher: Arc<AudioSwitcherController>,
         youtube_player: Arc<YoutubePlayerController>,
-        discord_profiles: Arc<DiscordProfilesController>,
     ) -> Self {
         Self {
             db,
@@ -62,7 +59,6 @@ impl AppState {
             audio,
             audio_switcher,
             youtube_player,
-            discord_profiles,
             shortcut_status: Mutex::new(ShortcutStatus::default()),
             pending_update: Mutex::new(None),
             last_update_check: Mutex::new(None),

@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use audio_service::{create_audio_service, AudioEvent, MockAudioService};
 use audio_switcher::{AudioSwitcherController, AudioSwitcherModule};
-use discord_profiles::{DiscordProfilesController, DiscordProfilesModule};
 use module_api::{ModuleContext, ModuleManager};
 use tauri::{Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::Builder as GlobalShortcutBuilder;
@@ -74,7 +73,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut manager = ModuleManager::new();
             manager.register(Box::new(AudioSwitcherModule::new(audio.clone())))?;
             manager.register(Box::new(YoutubePlayerModule::new(router.clone())))?;
-            manager.register(Box::new(DiscordProfilesModule::new()))?;
             manager.init_all(&module_ctx);
 
             let audio_switcher = Arc::new(AudioSwitcherController::new(
@@ -91,13 +89,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(err) = youtube_player.restore_on_startup() {
                 warn!(error = %err, "failed to restore YouTube player output on startup");
             }
-
-            let discord_profiles = Arc::new(DiscordProfilesController::new(
-                DiscordProfilesController::platform_service(),
-                db.clone(),
-                event_bus.clone(),
-            ));
-            discord_profiles.apply_hotkeys_from_settings();
 
             let settings = match db.load_app_settings() {
                 Ok(settings) => settings,
@@ -117,7 +108,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 audio.clone(),
                 audio_switcher.clone(),
                 youtube_player.clone(),
-                discord_profiles.clone(),
             ));
 
             tray::setup_tray(app.handle())?;
@@ -136,7 +126,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 event_bus,
             );
             spawn_youtube_binding_refresh(youtube_player);
-            spawn_discord_hotkey_forwarder(app.handle().clone(), discord_profiles);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -192,13 +181,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,
-            commands::get_discord_profiles_state,
-            commands::test_discord_detection,
-            commands::inspect_discord_accessibility,
-            commands::test_discord_background_interaction,
-            commands::switch_discord_profile,
-            commands::probe_discord_rpc,
-            commands::get_discord_profile_logs,
         ])
         .build(tauri::generate_context!())
         .map_err(|err| {
@@ -219,7 +201,6 @@ fn shutdown_hub(app: &tauri::AppHandle) {
         if let Err(err) = state.youtube_player.shutdown() {
             warn!(error = %err, "failed to clear YouTube audio routing on exit");
         }
-        state.discord_profiles.shutdown();
         state.audio.shutdown();
         state.modules.lock().shutdown_all(&state.module_ctx);
         if let Err(err) = state.db.flush() {
@@ -275,31 +256,6 @@ fn spawn_audio_event_forwarder(
                     warn!(skipped, "audio event subscriber lagged");
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-}
-
-fn spawn_discord_hotkey_forwarder(
-    app: tauri::AppHandle,
-    discord_profiles: Arc<DiscordProfilesController>,
-) {
-    tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_millis(50));
-        loop {
-            interval.tick().await;
-            while let Some(slot) = discord_profiles.poll_hotkeys() {
-                match discord_profiles.handle_hotkey(slot) {
-                    Ok(snapshot) => {
-                        let _ = app.emit("discord-profiles://changed", snapshot);
-                    }
-                    Err(err) => {
-                        warn!(error = %err, "discord profile hotkey pipeline failed");
-                        if let Ok(snapshot) = discord_profiles.snapshot() {
-                            let _ = app.emit("discord-profiles://changed", snapshot);
-                        }
-                    }
-                }
             }
         }
     });
