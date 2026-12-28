@@ -22,6 +22,8 @@ audio-service = { workspace = true }
 audio-switcher = { workspace = true }
 youtube-service = { workspace = true }
 youtube-player = { workspace = true }
+discord-profiles = { workspace = true }
+discord-profiles-service = { workspace = true }
 
 tauri = { workspace = true, features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "=2.3.2"

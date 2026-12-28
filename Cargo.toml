@@ -8,10 +8,12 @@ members = [
     "crates/audio-switcher",
     "crates/youtube-service",
     "crates/youtube-player",
+    "crates/discord-profiles-service",
+    "crates/discord-profiles",
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 authors = ["Windows Utils Contributors"]
@@ -25,6 +27,8 @@ audio-service = { path = "crates/audio-service" }
 audio-switcher = { path = "crates/audio-switcher" }
 youtube-service = { path = "crates/youtube-service" }
 youtube-player = { path = "crates/youtube-player" }
+discord-profiles-service = { path = "crates/discord-profiles-service" }
+discord-profiles = { path = "crates/discord-profiles" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

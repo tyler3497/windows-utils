@@ -109,7 +109,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio-service"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "parking_lot",
  "serde",
@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "audio-switcher"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "audio-service",
  "module-api",
@@ -664,6 +664,34 @@ dependencies = [
  "option-ext",
  "redox_users",
  "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "discord-profiles"
+version = "0.1.2"
+dependencies = [
+ "chrono",
+ "discord-profiles-service",
+ "module-api",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "windows-utils-core",
+]
+
+[[package]]
+name = "discord-profiles-service"
+version = "0.1.2"
+dependencies = [
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -2004,7 +2032,7 @@ dependencies = [
 
 [[package]]
 name = "module-api"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4966,11 +4994,13 @@ dependencies = [
 
 [[package]]
 name = "windows-utils"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "audio-service",
  "audio-switcher",
  "chrono",
+ "discord-profiles",
+ "discord-profiles-service",
  "module-api",
  "parking_lot",
  "reqwest 0.12.28",
@@ -4992,7 +5022,7 @@ dependencies = [
 
 [[package]]
 name = "windows-utils-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -5258,7 +5288,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-player"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "audio-service",
  "module-api",
@@ -5274,7 +5304,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-service"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "parking_lot",
  "serde",
