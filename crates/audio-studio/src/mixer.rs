@@ -51,6 +51,7 @@ impl AudioStudioController {
         self.soundboard.set_direct_output_enabled(false)?;
         match self.mixer.start() {
             Ok(()) => {
+                self.virtual_mic.set_mixer_running(true);
                 *self.last_error.lock() = None;
                 *self.last_notice.lock() = Some("Mixer started.".into());
             }
@@ -66,6 +67,7 @@ impl AudioStudioController {
 
     pub fn stop_mixer(&self) -> StudioResult<AudioMixerState> {
         self.mixer.stop()?;
+        self.virtual_mic.set_mixer_running(false);
         self.soundboard.set_direct_output_enabled(true)?;
         *self.last_notice.lock() = Some("Mixer stopped.".into());
         let controls = self.library.mixer_settings()?;

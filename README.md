@@ -11,7 +11,7 @@ The hub ships three isolated modules today: an audio output switcher, a YouTube 
 - Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
 - Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
 - YouTube Player: official IFrame playback with independent per-process output routing
-- Audio Studio: Instant Replay capture from system output, a single application, or a microphone, with a global Save Replay hotkey, clip library, non-destructive editor, polyphonic soundboard, and real-time microphone mixer
+- Audio Studio: Instant Replay capture, clip editor, soundboard, live mixer, and a virtual microphone that renders the mix into a user-installed virtual audio cable, clip library, non-destructive editor, polyphonic soundboard, and real-time microphone mixer
 - System tray, minimize-to-tray, start minimized, and launch at Windows startup
 - Signed GitHub Releases updater with stable and preview channels
 - Module isolation: a failed backend module or frontend view does not take down the rest of the hub
@@ -68,6 +68,116 @@ A virtual audio cable is optional. Use one when you want to isolate an app onto 
 5. Start capture, then play audio through the cable. Save Replay writes a WAV under `%APPDATA%\WindowsUtils\audio\originals\`.
 
 Leave the Windows default device unchanged if you still want other apps to play through speakers or headphones. Route only the source you want to record.
+
+## Virtual Microphone setup (Virtual Audio Cable)
+
+Audio Studio can mix your physical microphone with soundboard clips and expose that mix as a Windows recording device. Windows does not let a normal desktop app create a kernel microphone, so the mixer renders into the **playback** side of an installed virtual audio cable. Discord, OBS, and games then select the cable's **recording** side as their microphone.
+
+This app does **not** bundle or redistribute any cable driver. Install a cable yourself from the vendor.
+
+### What you need
+
+- A virtual cable such as [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (donationware).
+- Audio Studio Mixer running, with your physical microphone selected.
+- The cable selected in the **Virtual Microphone** tab.
+
+Typical VB-CABLE names:
+
+| Role | Windows name | Who uses it |
+| --- | --- | --- |
+| Playback / render | `CABLE Input` | Windows Utils writes the mix here |
+| Recording / capture | `CABLE Output` | Discord, OBS, and games select this as the mic |
+
+### Install VB-Audio Virtual Cable
+
+1. Download VB-CABLE from the official page: [https://vb-audio.com/Cable/](https://vb-audio.com/Cable/).
+2. Unzip the archive, right-click the setup program, and choose **Run as administrator**.
+3. Finish the installer and **reboot**. The cable endpoints usually appear only after a restart.
+4. Open Windows **Settings → System → Sound** and confirm **CABLE Input** is listed under Output and **CABLE Output** is listed under Input.
+
+VB-CABLE is donationware. If you keep using it, consider donating on the VB-Audio site. Do not download the driver from third-party mirrors.
+
+### Optional: rename the devices
+
+In Windows Sound settings, open **CABLE Input** and **CABLE Output** and rename them to something obvious such as `Windows Utils Mix` and `Windows Utils Mic`. The Virtual Microphone tab still detects the cable by hardware ID if the friendly name changes.
+
+### Set the cable format to 48 kHz
+
+The mixer runs at 48 kHz stereo. In Windows Sound settings:
+
+1. Open **CABLE Input** → format, and choose **2 channel, 48000 Hz**.
+2. Open **CABLE Output** → format, and choose the same 48 kHz format.
+
+The Virtual Microphone tab can match the device or request 44.1 / 48 kHz. The cable's own format is still controlled by Windows. If the preference and the cable disagree, the app converts the audio and shows a mismatch warning.
+
+### Select the cable in Audio Studio
+
+1. Open **Audio Studio → Audio Mixer**, choose your physical microphone, and start the mixer.
+2. Open **Audio Studio → Virtual Microphone**.
+3. Select **CABLE Input** (or the matching VoiceMeeter / VAC render device). You can also pick any other render endpoint manually.
+4. Leave **Output sample rate** on **Match Device**, or choose 48 kHz after setting the cable format.
+5. Turn on **Enable virtual microphone**. The status should become **Connected & Streaming**, and the level meter should move when you talk or play a soundboard clip.
+6. If the cable disappears, use **Reconnect**. The app also reconnects automatically when the endpoint comes back.
+
+Keep your real speakers and physical microphone as the Windows default devices. Windows Utils never changes those defaults.
+
+### Select the cable in Discord, OBS, and games
+
+- **Discord:** User Settings → Voice & Video → Input Device → **CABLE Output**.
+- **OBS:** Add an Audio Input Capture source and choose **CABLE Output**.
+- **Games:** pick **CABLE Output** (or your renamed capture device) as the voice-chat microphone.
+
+The Virtual Microphone tab shows the capture-side name to select, for example: *In Discord, choose `CABLE Output` as your Input Device.*
+
+Discord tips:
+
+- Turn off **Noise Suppression**, **Echo Cancellation**, and **Krisp** if soundboard audio is chopped or gated. Those processors treat music and effects as noise.
+- Disable automatic input sensitivity if Discord keeps cutting the mix, then set the input volume so speech and clips stay below clipping.
+- Leave Discord's output device on your real headphones or speakers, not on the cable.
+
+### Keep Windows default devices unchanged
+
+Do **not** set `CABLE Input` as the Windows default playback device, and do **not** set `CABLE Output` as the Windows default recording device, unless you intentionally want every app to use the cable. Leave speakers/headphones and your physical microphone as the defaults. Only Discord, OBS, or the game should select the cable capture device.
+
+### Troubleshooting
+
+**No audio in Discord**
+
+- Confirm the mixer is running and the Virtual Microphone status is **Connected & Streaming**.
+- Confirm Discord's Input Device is **CABLE Output**, not `CABLE Input` and not your physical mic.
+- Talk into the physical microphone selected in the Audio Mixer, not the cable.
+- Click **Reconnect** after installing the cable or changing Windows Sound settings.
+
+**Crackling, chipmunk audio, or a sample-rate warning**
+
+- Set both **CABLE Input** and **CABLE Output** to 48 kHz in Windows Sound settings.
+- Set the Virtual Microphone sample rate to **Match Device** or **48 kHz**.
+- Close other apps that opened the cable in exclusive mode.
+
+**The cable is missing after a Windows update**
+
+- Reboot once.
+- Reinstall VB-CABLE as administrator from [the official site](https://vb-audio.com/Cable/) and reboot again.
+- Click **Refresh devices** in the Virtual Microphone tab.
+
+**Hearing yourself, echo, or a feedback loop**
+
+- Do not listen to **CABLE Output** through speakers or by setting the cable as your Windows playback device.
+- Do not select **CABLE Output** as the Audio Mixer microphone.
+- If you monitor the mixer, monitor a physical headset, not the cable.
+- Turn off "Listen to this device" on **CABLE Output** in the classic Sound control panel.
+
+The rest of Audio Studio (replay, editor, soundboard, and mixer) keeps working when no cable is installed. The Virtual Microphone tab then shows **Not Installed** and a short setup card.
+
+### Alternatives
+
+- [VoiceMeeter](https://vb-audio.com/Voicemeeter/) exposes **VoiceMeeter Input** / **VoiceMeeter Output** (and Aux / VAIO3 variants). Select the Input side in Windows Utils and the Output side in Discord.
+- VB-Audio Hi-Fi Cable uses **Hi-Fi Cable Input** / **Hi-Fi Cable Output**.
+- [Virtual Audio Cable](https://vac.muzychenko.net/en/) by Eugene Muzychenko typically appears as **Line 1**, **Line 2**, and so on. Select the Line render endpoint in Windows Utils and the matching Line recording endpoint in Discord.
+
+### Licensing
+
+VB-Audio Virtual Cable and VoiceMeeter are donationware from VB-Audio. Virtual Audio Cable is commercial software from Eugene Muzychenko. Windows Utils only links to the official download pages and does not ship those installers.
 
 ## Development
 

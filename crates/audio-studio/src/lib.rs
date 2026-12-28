@@ -14,6 +14,7 @@ mod mixer;
 mod paths;
 mod peaks;
 mod settings;
+mod virtual_mic;
 mod wav;
 
 pub use board::{
@@ -31,6 +32,7 @@ pub use mixer::AudioMixerState;
 pub use paths::AudioPaths;
 pub use peaks::{compute_peaks, WaveformPeaks};
 pub use settings::AudioStudioSettings;
+pub use virtual_mic::AudioVirtualMicState;
 pub use wav::{read_wav_f32, write_wav_f32, write_wav_i16};
 
 use module_api::{
@@ -74,7 +76,7 @@ impl UtilityModule for AudioStudioModule {
     }
 
     fn description(&self) -> &'static str {
-        "Capture system, application, or microphone audio, save instant replays, edit clips, play a soundboard, and mix live microphone audio."
+        "Capture system, application, or microphone audio, save instant replays, edit clips, play a soundboard, mix live microphone audio, and send the mix to a virtual cable microphone."
     }
 
     fn icon(&self) -> &'static str {
@@ -334,6 +336,42 @@ mod tests {
         assert!(listed
             .iter()
             .any(|clip| clip.original_path.ends_with("legacy.wav")));
+        controller.shutdown();
+    }
+
+    #[test]
+    fn virtual_mic_without_cable_stays_available_and_does_not_crash() {
+        let (controller, _) = controller();
+        let state = controller.virtual_mic_state().unwrap();
+        assert_eq!(state.status, "notInstalled");
+        let enabled = controller
+            .update_virtual_mic_settings(audio_engine::VirtualMicSettings {
+                enabled: true,
+                ..audio_engine::VirtualMicSettings::default()
+            })
+            .unwrap();
+        assert_eq!(enabled.status, "notInstalled");
+        controller.start_mixer().unwrap();
+        controller.save_replay().ok();
+        controller.reconnect_virtual_mic().unwrap();
+        controller.stop_mixer().unwrap();
+        controller.shutdown();
+    }
+
+    #[test]
+    fn virtual_mic_persists_settings_across_reload() {
+        let (controller, _) = controller();
+        controller
+            .update_virtual_mic_settings(audio_engine::VirtualMicSettings {
+                enabled: false,
+                target_device_id: Some("cable-in".into()),
+                target_device_name: Some("CABLE Input".into()),
+                sample_rate: "hz44100".into(),
+            })
+            .unwrap();
+        let stored = controller.library().virtual_mic_settings().unwrap();
+        assert_eq!(stored.target_device_id.as_deref(), Some("cable-in"));
+        assert_eq!(stored.sample_rate, "hz44100");
         controller.shutdown();
     }
 }

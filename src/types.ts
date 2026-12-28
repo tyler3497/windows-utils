@@ -468,6 +468,63 @@ export const EMPTY_AUDIO_MIXER_METERS: AudioMixerMeters = {
   master: { peak: 0, rms: 0, clipped: false },
 };
 
+export type VirtualMicStatus =
+  | "notInstalled"
+  | "installedNotConnected"
+  | "connectedStreaming"
+  | "deviceDisconnected"
+  | "error";
+
+export type VirtualMicSampleRate = "matchDevice" | "hz44100" | "hz48000";
+
+export interface VirtualMicSettings {
+  enabled: boolean;
+  targetDeviceId: string | null;
+  targetDeviceName: string | null;
+  sampleRate: VirtualMicSampleRate | string;
+}
+
+export interface VirtualCableMatch {
+  kind: string;
+  renderId: string;
+  renderName: string;
+  captureId: string | null;
+  captureName: string;
+  hardwareId: string | null;
+}
+
+export interface AudioVirtualMicState {
+  status: VirtualMicStatus | string;
+  statusLabel: string;
+  settings: VirtualMicSettings;
+  meter: AudioMixerChannelMeter;
+  cables: VirtualCableMatch[];
+  renderDevices: AudioStudioDevice[];
+  captureDevices: AudioStudioDevice[];
+  captureHint: string | null;
+  deviceSampleRate: number | null;
+  mismatchWarning: string | null;
+  feedbackWarning: string | null;
+  mixerRunning: boolean;
+  mixerStatus: string;
+  downloadUrl: string;
+  lastError: string | null;
+  lastNotice: string | null;
+}
+
+export const DEFAULT_VIRTUAL_MIC_SETTINGS: VirtualMicSettings = {
+  enabled: false,
+  targetDeviceId: null,
+  targetDeviceName: null,
+  sampleRate: "matchDevice",
+};
+
+export const EMPTY_VIRTUAL_MIC_METER: AudioMixerChannelMeter = {
+  peak: 0,
+  rms: 0,
+  clipped: false,
+};
+
 export const SOUNDBOARD_COLORS = [
   "#0078d4",
   "#0f7b0f",

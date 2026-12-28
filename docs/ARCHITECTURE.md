@@ -13,7 +13,7 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
 | `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
 | `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
-| `crates/audio-engine` | WASAPI capture and preview playback, device/session enumeration, rolling replay buffer |
+| `crates/audio-engine` | WASAPI capture and preview playback, device/session enumeration, rolling replay buffer, mixer, and virtual microphone render |
 | `crates/audio-studio` | Module 3, depends on `module-api` + `audio-engine` |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
@@ -165,6 +165,10 @@ Pages, buttons, and soundboard settings are stored in `audio-library.db` through
 
 The mixer lives in `crates/audio-engine` and runs on dedicated background threads independently of the UI. A WASAPI capture thread converts the selected microphone to 48 kHz stereo `f32` and writes a lock-free ring. The mixer thread pulls those frames, pulls soundboard audio through the Milestone 3 render API, applies independent mic / soundboard / master volume and mute with gain ramps, meters peak and RMS, detects clipping, and optionally soft-limits the master bus. Mixed frames are published through a downstream `MixedOutputTap` so Milestone 5 can attach a virtual microphone without rewriting the mixer. Optional local monitoring renders to a selected physical output. Soundboard direct playback pauses while the mixer is running so clips do not double-play. Monitoring the live microphone warns about feedback, and matching virtual-cable loops are blocked. Mixer settings persist in `audio-library.db` through an idempotent third migration. Capture and render never change the Windows default devices.
 
+## Audio Studio Virtual Microphone (Milestone 5)
+
+The virtual microphone does not install a kernel driver. `VirtualMicEngine` pulls mixed frames from `MixedOutputTap`, holds them in a bounded drift buffer, converts 48 kHz stereo `f32` to the selected cable endpoint mix format, and renders with WASAPI shared mode on a dedicated thread. Known cables (VB-Audio Virtual Cable, Cable A/B, VoiceMeeter, Hi-Fi Cable, and VAC `Line N`) are detected by friendly name or hardware ID. Any render endpoint can also be chosen manually. Status is Not Installed, Installed but Not Connected, Connected & Streaming, Device Disconnected, or Error. Device reconnect uses Core Audio endpoint notifications. Settings persist in `audio-library.db` through an idempotent fourth migration. The path never changes the Windows default playback or recording device, and the rest of Audio Studio keeps working when no cable is present.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:
@@ -220,6 +224,10 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `update_audio_mixer_controls` | Persist and apply mixer volumes, mutes, limiter, devices, and monitoring |
 | `clear_audio_mixer_clips` | Reset sticky clip indicators |
 | `refresh_audio_mixer_devices` | Re-enumerate mixer input and monitor devices |
+| `get_audio_virtual_mic_state` | Virtual microphone status, cable list, meter, and setup hints |
+| `update_audio_virtual_mic_settings` | Persist enable, target cable, and sample-rate preference |
+| `reconnect_audio_virtual_mic` | Re-open the selected cable endpoint |
+| `refresh_audio_virtual_mic_devices` | Re-enumerate cables and render endpoints |
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |

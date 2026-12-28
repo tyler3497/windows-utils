@@ -98,6 +98,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     |err| std::io::Error::other(format!("failed to start Audio Studio: {err}")),
                 )?,
             );
+            audio_studio.start_virtual_mic_device_monitor();
 
             let settings = match db.load_app_settings() {
                 Ok(settings) => settings,
@@ -143,6 +144,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             audio_studio.set_mixer_callback(move |meters, snapshot| {
                 let _ = mixer_app.emit("audio-studio://mixer-meters", meters);
                 let _ = mixer_app.emit("audio-studio://mixer-status", snapshot.status);
+            });
+            let virtual_mic_app = app.handle().clone();
+            audio_studio.set_virtual_mic_callback(move |meter, snapshot| {
+                let _ = virtual_mic_app.emit("audio-studio://virtual-mic-meter", meter);
+                let _ = virtual_mic_app.emit("audio-studio://virtual-mic-status", snapshot.status);
             });
 
             spawn_audio_event_forwarder(
@@ -257,6 +263,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::update_audio_mixer_controls,
             commands::clear_audio_mixer_clips,
             commands::refresh_audio_mixer_devices,
+            commands::get_audio_virtual_mic_state,
+            commands::update_audio_virtual_mic_settings,
+            commands::reconnect_audio_virtual_mic,
+            commands::refresh_audio_virtual_mic_devices,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,
