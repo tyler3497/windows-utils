@@ -86,7 +86,7 @@ npm run tauri build
 
 Pushes to `main` and pull requests run `.github/workflows/ci.yml` on `windows-latest`.
 
-Pushing a semver tag such as `v0.1.0` runs `.github/workflows/release.yml`, which verifies that the tag matches the project version fields, builds signed NSIS and MSI installers, and publishes `latest.json` plus `.sig` files to GitHub Releases.
+Merging a version bump to `main`, pushing a semver tag such as `v0.1.0`, or running the **Release** workflow starts `.github/workflows/release.yml`. A `main` push creates `v<version>` when that tag is missing, then the workflow verifies that the tag matches the project version fields, builds signed NSIS and MSI installers, and publishes `latest.json` plus `.sig` files to GitHub Releases. If the tag already exists, the `main` push skips the release.
 
 The first signed release also needs a generated updater keypair. Until that public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY` in `src-tauri/tauri.conf.json`, the app compiles and **Check for updates** reports that signing setup is still pending.
 

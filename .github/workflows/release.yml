@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - "main"
     tags:
       - "v*.*.*"
       - "v*.*.*-*"
@@ -20,8 +22,81 @@ permissions:
   contents: write
 
 jobs:
+  resolve:
+    name: Resolve release tag
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.meta.outputs.should_release }}
+      needs_tag_creation: ${{ steps.meta.outputs.needs_tag_creation }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $shouldRelease = "false"
+          $needsTagCreation = "false"
+          $tag = ""
+          $prerelease = "false"
+          $eventName = "${{ github.event_name }}"
+          $refType = "${{ github.ref_type }}"
+
+          if ($eventName -eq "workflow_dispatch") {
+            $tag = "${{ github.event.inputs.tag }}"
+            if ([string]::IsNullOrWhiteSpace($tag)) {
+              $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+              $tag = "v$version"
+            }
+            $shouldRelease = "true"
+          } elseif ($refType -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+            $shouldRelease = "true"
+          } elseif ("${{ github.ref }}" -eq "refs/heads/main") {
+            $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+            $tag = "v$version"
+            $remoteTags = git ls-remote --tags origin "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to list remote tags for $tag."
+            }
+            $escapedTag = [regex]::Escape($tag)
+            $tagExists = $false
+            foreach ($line in @($remoteTags)) {
+              if ($line -match "refs/tags/${escapedTag}(\^\{\})?$") {
+                $tagExists = $true
+                break
+              }
+            }
+            if ($tagExists) {
+              Write-Host "Tag $tag already exists on origin; skipping release."
+            } else {
+              $shouldRelease = "true"
+              $needsTagCreation = "true"
+            }
+          } else {
+            throw "Unsupported release trigger: event=$eventName ref=${{ github.ref }}"
+          }
+
+          if ($shouldRelease -eq "true") {
+            if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+              throw "Release tag '$tag' must look like v0.1.0 or v0.2.0-beta.1."
+            }
+            $prerelease = $tag.Contains("-").ToString().ToLowerInvariant()
+            Write-Host "Publishing $tag (prerelease=$prerelease, needs_tag_creation=$needsTagCreation)"
+          }
+
+          "should_release=$shouldRelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "needs_tag_creation=$needsTagCreation" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
   publish:
     name: Build signed Windows installers
+    needs: resolve
+    if: needs.resolve.outputs.should_release == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -31,21 +106,16 @@ jobs:
         id: meta
         shell: pwsh
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
+          $tag = "${{ needs.resolve.outputs.tag }}"
           if ([string]::IsNullOrWhiteSpace($tag)) {
-            if ("${{ github.ref_type }}" -eq "tag") {
-              $tag = "${{ github.ref_name }}"
-            } else {
-              $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-              $tag = "v$version"
-            }
+            throw "Release tag was not resolved."
           }
           if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
             throw "Release tag '$tag' must look like v0.1.0 or v0.2.0-beta.1."
           }
-          $prerelease = $tag.Contains("-")
+          $prerelease = "${{ needs.resolve.outputs.prerelease }}"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "prerelease=$($prerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$prerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           Write-Host "Publishing $tag (prerelease=$prerelease)"
 
       - name: Verify versions match the release tag
@@ -56,6 +126,22 @@ jobs:
           if ($LASTEXITCODE) {
             throw "Release version verification failed."
           }
+
+      - name: Create and push release tag
+        if: needs.resolve.outputs.needs_tag_creation == 'true'
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag $tag "${{ github.sha }}"
+          git push origin "refs/tags/${tag}"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to push refs/tags/$tag."
+          }
+          Write-Host "Created refs/tags/$tag at ${{ github.sha }}"
 
       - name: Require updater signing secrets
         shell: pwsh
