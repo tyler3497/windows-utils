@@ -1,5 +1,7 @@
 use audio_service::AudioDevice;
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
+use discord_profiles::{DiscordProfilesSettings, DiscordProfilesSnapshot};
+use discord_profiles_service::{DiagnosticLogEntry, InputProfile};
 use module_api::ModuleSettingsSchema;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -126,6 +128,11 @@ pub fn set_module_settings(
             "module settings payload must be a JSON object",
         ));
     }
+    if module_id == discord_profiles::MODULE_ID {
+        DiscordProfilesSettings::from_json(&settings)
+            .validate()
+            .map_err(CommandError::new)?;
+    }
     state.db.replace_module_settings(&module_id, &settings)?;
     state.event_bus.publish(HubEvent::ModuleSettingsChanged {
         module_id: module_id.clone(),
@@ -154,6 +161,18 @@ pub fn set_module_settings(
                 warn_youtube_settings(&err.to_string());
                 return Err(err.into());
             }
+        }
+    }
+
+    if module_id == discord_profiles::MODULE_ID {
+        let parsed = DiscordProfilesSettings::from_json(&settings);
+        match state.discord_profiles.save_settings(&parsed) {
+            Ok(_) => {
+                if let Ok(snapshot) = state.discord_profiles.snapshot() {
+                    let _ = app.emit("discord-profiles://changed", snapshot);
+                }
+            }
+            Err(err) => return Err(err.into()),
         }
     }
 
@@ -301,6 +320,78 @@ pub async fn install_update(app: AppHandle) -> CommandResult<()> {
 #[tauri::command]
 pub fn get_update_status(state: State<AppState>) -> Option<UpdateCheckResult> {
     state.last_update_check.lock().clone()
+}
+
+#[tauri::command]
+pub fn get_discord_profiles_state(
+    state: State<AppState>,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    Ok(state.discord_profiles.snapshot()?)
+}
+
+#[tauri::command]
+pub fn test_discord_detection(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    let snapshot = state.discord_profiles.test_detection()?;
+    let _ = app.emit("discord-profiles://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn inspect_discord_accessibility(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    let snapshot = state.discord_profiles.inspect_accessibility()?;
+    let _ = app.emit("discord-profiles://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn test_discord_background_interaction(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    let snapshot = state.discord_profiles.test_background_interaction()?;
+    let _ = app.emit("discord-profiles://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn switch_discord_profile(
+    app: AppHandle,
+    state: State<AppState>,
+    profile: String,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    let target = match profile.as_str() {
+        "voiceIsolation" | "Voice Isolation" => InputProfile::VoiceIsolation,
+        "studio" | "Studio" => InputProfile::Studio,
+        other => {
+            return Err(CommandError::new(format!(
+                "Unknown Discord Input Profile '{other}'."
+            )))
+        }
+    };
+    let snapshot = state.discord_profiles.switch_profile(target)?;
+    let _ = app.emit("discord-profiles://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn probe_discord_rpc(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<DiscordProfilesSnapshot> {
+    let snapshot = state.discord_profiles.probe_rpc()?;
+    let _ = app.emit("discord-profiles://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn get_discord_profile_logs(state: State<AppState>) -> Vec<DiagnosticLogEntry> {
+    state.discord_profiles.diagnostic_logs()
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

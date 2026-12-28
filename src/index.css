@@ -447,6 +447,25 @@ html.dark .toggle.on {
   gap: 6px;
 }
 
+.diag-tree,
+.diag-log {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: 10px 12px;
+}
+
+.diag-tree {
+  max-height: 280px;
+  overflow: auto;
+  font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12px;
+}
+
+.diag-tree-row {
+  white-space: pre-wrap;
+}
+
 .module-keepalive-hidden {
   position: fixed;
   left: -10000px;

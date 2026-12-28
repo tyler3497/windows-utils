@@ -149,6 +149,8 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
           <AudioSwitcherSettingsSection key={module.id} />
         ) : module.id === "youtube-player" ? (
           <YoutubePlayerSettingsSection key={module.id} />
+        ) : module.id === "discord-profiles" ? (
+          <DiscordProfilesSettingsSection key={module.id} />
         ) : (
           <ModuleSettingsSection
             key={module.id}
@@ -429,6 +431,90 @@ function YoutubePlayerSettingsSection() {
       ) : null}
       {status ? (
         <p className={status.startsWith("Saved.") ? "muted" : "danger-text"} role="status">
+          {status}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function DiscordProfilesSettingsSection() {
+  const [values, setValues] = useState<Record<string, unknown>>({
+    voiceIsolationHotkey: "Ctrl+Alt+F9",
+    studioHotkey: "Ctrl+Alt+F10",
+    hotkeysEnabled: true,
+    selectedBackend: "windows-uia",
+  });
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getModuleSettings("discord-profiles")
+      .then((stored) => {
+        if (!cancelled) {
+          setValues({
+            voiceIsolationHotkey: "Ctrl+Alt+F9",
+            studioHotkey: "Ctrl+Alt+F10",
+            hotkeysEnabled: true,
+            selectedBackend: "windows-uia",
+            ...stored,
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setStatus(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save(next: Record<string, unknown>) {
+    setValues(next);
+    try {
+      const saved = await setModuleSettings("discord-profiles", next);
+      setValues(saved);
+      setStatus("Saved.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <section className="card stack">
+      <h2>Discord Voice Profiles (Experimental)</h2>
+      <p className="muted">
+        Stage 1 registers these hotkeys for feasibility testing. Switching stays disabled until a
+        safe background method is verified.
+      </p>
+      <SettingToggle
+        label="Enable global hotkeys"
+        description="Works while another application, including a borderless fullscreen game, has focus."
+        checked={Boolean(values.hotkeysEnabled ?? true)}
+        onChange={(hotkeysEnabled) => void save({ ...values, hotkeysEnabled })}
+      />
+      <div className="field">
+        <label htmlFor="settings-discord-voice-isolation">Voice Isolation shortcut</label>
+        <ShortcutRecorder
+          id="settings-discord-voice-isolation"
+          value={String(values.voiceIsolationHotkey ?? "Ctrl+Alt+F9")}
+          disabled={!Boolean(values.hotkeysEnabled ?? true)}
+          onChange={(voiceIsolationHotkey) => void save({ ...values, voiceIsolationHotkey })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="settings-discord-studio">Studio shortcut</label>
+        <ShortcutRecorder
+          id="settings-discord-studio"
+          value={String(values.studioHotkey ?? "Ctrl+Alt+F10")}
+          disabled={!Boolean(values.hotkeysEnabled ?? true)}
+          onChange={(studioHotkey) => void save({ ...values, studioHotkey })}
+        />
+      </div>
+      {status ? (
+        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
           {status}
         </p>
       ) : null}
