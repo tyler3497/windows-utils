@@ -14,6 +14,10 @@ pub enum EngineError {
     ProcessExited,
     #[error("the selected audio device disconnected")]
     DeviceDisconnected,
+    #[error("audio playback is not supported on this platform")]
+    PlaybackUnsupported,
+    #[error("no preview audio is loaded")]
+    NothingLoaded,
     #[error("buffer duration must be between {min} and {max} seconds")]
     InvalidDuration { min: u32, max: u32 },
 }

@@ -9,6 +9,7 @@ mod devices;
 mod error;
 mod format;
 mod mock;
+mod playback;
 mod ring;
 mod sessions;
 mod types;
@@ -24,6 +25,9 @@ pub use format::{
     SourceFormat, BYTES_PER_FRAME, CHANNELS, SAMPLE_RATE,
 };
 pub use mock::{fill_seconds, MockAudioEngine, MockDeviceMonitor};
+pub use playback::{
+    MockPlaybackSink, PlaybackEngine, PlaybackSnapshot, PlaybackStatus, SharedPlayhead,
+};
 pub use ring::{
     bytes_for_duration, clamp_duration, samples_for_duration, RollingBuffer, DEFAULT_DURATION_SECS,
     MAX_DURATION_SECS, MIN_DURATION_SECS,

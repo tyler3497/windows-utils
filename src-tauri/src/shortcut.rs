@@ -294,7 +294,15 @@ fn handle_audio_studio_save(app: &AppHandle, app_state: &AppState) {
     match app_state.audio_studio.save_replay() {
         Ok(snapshot) => {
             let _ = app.emit("audio-studio://changed", snapshot.clone());
-            let _ = app.emit("audio-studio://saved", snapshot);
+            let _ = app.emit("audio-studio://saved", snapshot.clone());
+            if snapshot.settings.auto_open_editor_on_save {
+                if let Some(clip_id) = snapshot.last_saved_clip_id.clone() {
+                    let _ = app.emit(
+                        "audio-studio://open-editor",
+                        serde_json::json!({ "clipId": clip_id }),
+                    );
+                }
+            }
             show_main_window(app);
         }
         Err(err) => {

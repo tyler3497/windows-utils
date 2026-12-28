@@ -1,15 +1,28 @@
 //! Module 3: Audio Studio.
 //!
 //! Instant Replay keeps a rolling WASAPI capture buffer and writes WAV clips
-//! on demand. Later milestones add editing, a timeline, and a soundboard.
+//! on demand. Milestone 2 adds a clip library, non-destructive editor, and preview.
 
+mod decode;
+mod edit;
+mod encode;
 mod engine;
+mod library;
+mod paths;
+mod peaks;
 mod settings;
 mod wav;
 
+pub use decode::{decode_file, DecodedAudio};
+pub use edit::{render_recipe, split_recipes, CutRange, EditRecipe};
+pub use encode::{write_ogg, write_wav};
 pub use engine::{
-    AudioStudioController, AudioStudioSnapshot, SavedReplay, StudioError, StudioResult,
+    AudioStudioController, AudioStudioSnapshot, ClipEditorState, SavedReplay, StudioError,
+    StudioResult, WaveformView,
 };
+pub use library::{ClipLibrary, ClipRecord};
+pub use paths::AudioPaths;
+pub use peaks::{compute_peaks, WaveformPeaks};
 pub use settings::AudioStudioSettings;
 pub use wav::{read_wav_f32, write_wav_f32, write_wav_i16};
 
@@ -54,7 +67,7 @@ impl UtilityModule for AudioStudioModule {
     }
 
     fn description(&self) -> &'static str {
-        "Capture system, application, or microphone audio and save an instant replay clip."
+        "Capture system, application, or microphone audio, save instant replays, and edit clips."
     }
 
     fn icon(&self) -> &'static str {
@@ -76,8 +89,8 @@ impl UtilityModule for AudioStudioModule {
                 SettingField {
                     key: "bufferDurationSeconds".into(),
                     label: "Replay buffer duration".into(),
-                    description: "Seconds of audio kept in the rolling Instant Replay buffer (5–15)."
-                        .into(),
+                    description:
+                        "Seconds of audio kept in the rolling Instant Replay buffer (5–15).".into(),
                     kind: SettingKind::Integer,
                     default: json!(defaults.buffer_duration_seconds),
                 },
@@ -91,8 +104,9 @@ impl UtilityModule for AudioStudioModule {
                 SettingField {
                     key: "saveReplayHotkey".into(),
                     label: "Save Replay hotkey".into(),
-                    description: "Global shortcut that writes the current replay buffer to a WAV file."
-                        .into(),
+                    description:
+                        "Global shortcut that writes the current replay buffer to a WAV file."
+                            .into(),
                     kind: SettingKind::Shortcut,
                     default: json!(defaults.save_replay_hotkey),
                 },
@@ -106,9 +120,8 @@ impl UtilityModule for AudioStudioModule {
                 SettingField {
                     key: "autoOpenEditorOnSave".into(),
                     label: "Auto-open in editor on save".into(),
-                    description:
-                        "Stored for the upcoming editor. Saving a replay does not open an editor yet."
-                            .into(),
+                    description: "Open the Clip Editor with the new recording after Save Replay."
+                        .into(),
                     kind: SettingKind::Boolean,
                     default: json!(defaults.auto_open_editor_on_save),
                 },
@@ -173,8 +186,7 @@ mod tests {
         let ctx = ModuleContext::new(EventBus::new(), db.clone());
         let mut module = AudioStudioModule::new();
         module.init(&ctx).unwrap();
-        let dir =
-            std::env::temp_dir().join(format!("windows-utils-audio-studio-{}", std::process::id()));
+        let dir = tempfile::tempdir().unwrap().keep();
         let controller = AudioStudioController::new_mock(db.clone(), EventBus::new(), dir).unwrap();
         (controller, db)
     }
@@ -209,6 +221,9 @@ mod tests {
         assert_eq!(rate, 48_000);
         assert_eq!(channels, 2);
         assert!(!samples.is_empty());
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let clip = controller.library().get(&clip_id).unwrap();
+        assert!(!clip.missing);
         controller.stop().unwrap();
         controller.shutdown();
     }
@@ -224,6 +239,27 @@ mod tests {
         assert_eq!(cleared.buffer_seconds, 0.0);
         controller.resume().unwrap();
         assert_eq!(controller.snapshot().unwrap().capture_status, "capturing");
+        controller.shutdown();
+    }
+
+    #[test]
+    fn save_replay_registers_library_and_indexes_existing_wavs() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let ctx = ModuleContext::new(EventBus::new(), db.clone());
+        let mut module = AudioStudioModule::new();
+        module.init(&ctx).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let originals = dir.path().join("originals");
+        std::fs::create_dir_all(&originals).unwrap();
+        let existing = originals.join("legacy.wav");
+        write_wav_f32(&existing, &[0.1, -0.1, 0.2, -0.2]).unwrap();
+
+        let controller =
+            AudioStudioController::new_mock(db, EventBus::new(), dir.path().to_path_buf()).unwrap();
+        let listed = controller.library().list(None, None).unwrap();
+        assert!(listed
+            .iter()
+            .any(|clip| clip.original_path.ends_with("legacy.wav")));
         controller.shutdown();
     }
 }

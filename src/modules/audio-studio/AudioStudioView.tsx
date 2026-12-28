@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ClipEditor } from "./ClipEditor";
 import { EmptyState } from "../../components/EmptyState";
 import { ShortcutRecorder } from "../../components/ShortcutRecorder";
 import { Toggle } from "../../components/Toggle";
@@ -16,6 +17,7 @@ import {
   startAudioStudioCapture,
   stopAudioStudioCapture,
   subscribeAudioStudio,
+  subscribeAudioStudioOpenEditor,
   subscribeAudioStudioSaved,
 } from "../../lib/ipc";
 import { subscribeSafely } from "../../lib/subscribe";
@@ -38,6 +40,8 @@ export function AudioStudioView(_props: ModuleViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<"replay" | "editor">("replay");
+  const [editorClipId, setEditorClipId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -66,10 +70,19 @@ export function AudioStudioView(_props: ModuleViewProps) {
       if (next.lastSaved) {
         setNotice(`Saved replay ${next.lastSaved.filename}.`);
       }
+      if (next.settings.autoOpenEditorOnSave && next.lastSavedClipId) {
+        setEditorClipId(next.lastSavedClipId);
+        setTab("editor");
+      }
+    });
+    const unlistenOpen = subscribeSafely(subscribeAudioStudioOpenEditor, (clipId) => {
+      setEditorClipId(clipId);
+      setTab("editor");
     });
     return () => {
       unlistenChanged();
       unlistenSaved();
+      unlistenOpen();
     };
   }, [refresh]);
 
@@ -128,9 +141,30 @@ export function AudioStudioView(_props: ModuleViewProps) {
     <div className="stack">
       <div className="page-header">
         <h1>Audio Studio</h1>
-        <p>Keep a rolling capture buffer and save an instant replay clip as a WAV file.</p>
+        <p>Keep a rolling capture buffer, save instant replays, and edit clips in the library.</p>
       </div>
 
+      <div className="mode-pills">
+        <button
+          className={`btn ${tab === "replay" ? "primary" : ""}`}
+          type="button"
+          onClick={() => setTab("replay")}
+        >
+          Instant Replay
+        </button>
+        <button
+          className={`btn ${tab === "editor" ? "primary" : ""}`}
+          type="button"
+          onClick={() => setTab("editor")}
+        >
+          Clip Editor
+        </button>
+      </div>
+
+      {tab === "editor" ? <ClipEditor initialClipId={editorClipId} /> : null}
+
+      {tab === "replay" ? (
+      <>
       <section className="card stack">
         <div className="row">
           <h2>Instant Replay</h2>
@@ -209,7 +243,16 @@ export function AudioStudioView(_props: ModuleViewProps) {
             className="btn primary"
             type="button"
             disabled={busy}
-            onClick={() => void run(() => saveAudioStudioReplay())}
+            onClick={() =>
+              void run(async () => {
+                const next = await saveAudioStudioReplay();
+                if (next.settings.autoOpenEditorOnSave && next.lastSavedClipId) {
+                  setEditorClipId(next.lastSavedClipId);
+                  setTab("editor");
+                }
+                return next;
+              })
+            }
           >
             Save Replay
           </button>
@@ -440,7 +483,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
           <div>
             <strong>Auto-open in editor on save</strong>
             <div className="muted">
-              Stored for the upcoming editor. Saving a replay does not open an editor yet.
+              Open the Clip Editor with the new recording after Save Replay or the global hotkey.
             </div>
           </div>
           <Toggle
@@ -469,13 +512,31 @@ export function AudioStudioView(_props: ModuleViewProps) {
                   <div className="muted">
                     {formatTimestamp(recording.timestamp)} · {recording.durationSeconds.toFixed(1)}s ·{" "}
                     {recording.source}
+                    {recording.missing ? " · missing" : ""}
                   </div>
                 </div>
+                {recording.id ? (
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => {
+                      if (!recording.id) {
+                        return;
+                      }
+                      setEditorClipId(recording.id);
+                      setTab("editor");
+                    }}
+                  >
+                    Open in editor
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>
         )}
       </section>
+      </>
+      ) : null}
     </div>
   );
 }

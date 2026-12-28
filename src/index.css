@@ -534,6 +534,52 @@ html.dark .toggle.on {
   gap: 8px;
 }
 
+.clip-editor {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+.clip-sidebar,
+.clip-main {
+  min-width: 0;
+}
+
+.clip-sidebar {
+  max-height: calc(100vh - 180px);
+  overflow: auto;
+}
+
+.waveform-canvas {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 180px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.field textarea {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  min-height: 72px;
+  resize: vertical;
+}
+
+@media (max-width: 900px) {
+  .clip-editor {
+    grid-template-columns: 1fr;
+  }
+}
+
 .youtube-device-pills {
   display: flex;
   gap: 6px;
@@ -638,6 +684,8 @@ input:focus-visible,
 select:focus-visible,
 .nav-item:focus-visible,
 .device-row:focus-visible,
+textarea:focus-visible,
+canvas:focus-visible,
 .toggle:focus-visible,
 .icon-btn:focus-visible,
 .chip-main:focus-visible,

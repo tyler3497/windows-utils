@@ -11,6 +11,7 @@ import {
   getUpdateStatus,
   installUpdate,
   recordRecentModule,
+  subscribeAudioStudioOpenEditor,
   subscribeUpdateProgress,
   subscribeUpdateStatus,
   toggleFavoriteModule,
@@ -126,6 +127,12 @@ export default function App() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    return subscribeSafely(subscribeAudioStudioOpenEditor, () => {
+      navigate("module:audio-studio");
+    });
+  }, [navigate]);
 
   useEffect(() => {
     if (youtubeActive) {

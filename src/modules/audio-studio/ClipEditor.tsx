@@ -1,0 +1,631 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { EmptyState } from "../../components/EmptyState";
+import {
+  deleteAudioClip,
+  exportAudioClip,
+  getAudioClipEditorState,
+  getAudioWaveform,
+  importAudioClip,
+  pauseAudioPreview,
+  playAudioPreview,
+  previewAudioSelection,
+  saveAudioClip,
+  saveAudioClipAs,
+  seekAudioPreview,
+  selectAudioClip,
+  setAudioPreviewSelection,
+  splitAudioClip,
+  stopAudioPreview,
+  subscribeAudioPlayhead,
+  updateAudioClipMeta,
+  updateAudioClipRecipe,
+} from "../../lib/ipc";
+import { subscribeSafely } from "../../lib/subscribe";
+import type { ClipEditorState, ClipRecord, EditRecipe, WaveformPeak } from "../../types";
+import { DEFAULT_EDIT_RECIPE } from "../../types";
+import { formatTime, WaveformCanvas } from "./WaveformCanvas";
+
+interface ClipEditorProps {
+  initialClipId?: string | null;
+}
+
+export function ClipEditor({ initialClipId }: ClipEditorProps) {
+  const [state, setState] = useState<ClipEditorState | null>(null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [peaks, setPeaks] = useState<WaveformPeak[]>([]);
+  const [viewStart, setViewStart] = useState(0);
+  const [viewEnd, setViewEnd] = useState(1);
+  const [selectionStart, setSelectionStart] = useState<number | null>(null);
+  const [selectionEnd, setSelectionEnd] = useState<number | null>(null);
+  const [playhead, setPlayhead] = useState(0);
+  const [draftRecipe, setDraftRecipe] = useState<EditRecipe>(DEFAULT_EDIT_RECIPE);
+  const [newCategory, setNewCategory] = useState("");
+
+  const selected = state?.selected ?? null;
+  const refresh = useCallback(async () => {
+    try {
+      const next = await getAudioClipEditorState(query, category || undefined);
+      setState(next);
+      setError(next.lastError);
+      if (next.selected) {
+        setDraftRecipe(next.selected.editRecipe);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [query, category]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!initialClipId) {
+      return;
+    }
+    void selectAudioClip(initialClipId)
+      .then((next) => {
+        setState(next);
+        if (next.selected) {
+          setDraftRecipe(next.selected.editRecipe);
+        }
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+  }, [initialClipId]);
+
+  useEffect(() => {
+    return subscribeSafely(subscribeAudioPlayhead, (playback) => {
+      setPlayhead(playback.positionSeconds);
+      setState((current) => (current ? { ...current, playback } : current));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!selected || selected.missing) {
+      setPeaks([]);
+      return;
+    }
+    const span = Math.max(0.05, viewEnd - viewStart);
+    void getAudioWaveform(selected.id, viewStart, viewEnd, Math.max(64, Math.floor(span * 80)))
+      .then((view) => {
+        setPeaks(view.peaks);
+        setViewEnd((current) =>
+          current <= viewStart || current > view.durationSeconds
+            ? view.durationSeconds
+            : current,
+        );
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : String(err));
+      });
+  }, [selected, viewStart, viewEnd, draftRecipe]);
+
+  useEffect(() => {
+    if (!selected) {
+      return;
+    }
+    setViewStart(0);
+    setViewEnd(Math.max(0.05, selected.durationSeconds));
+    setSelectionStart(null);
+    setSelectionEnd(null);
+    setPlayhead(0);
+  }, [selected?.id]);
+
+  async function run(action: () => Promise<ClipEditorState>) {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await action();
+      setState(next);
+      setNotice(next.lastNotice);
+      if (next.selected) {
+        setDraftRecipe(next.selected.editRecipe);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function applyRecipe(next: EditRecipe) {
+    if (!selected) {
+      return;
+    }
+    setDraftRecipe(next);
+    await run(() => updateAudioClipRecipe(selected.id, next));
+  }
+
+  const hasSelection =
+    selectionStart != null && selectionEnd != null && selectionEnd - selectionStart > 0.005;
+
+  const filtered = useMemo(() => state?.clips ?? [], [state?.clips]);
+
+  return (
+    <div className="clip-editor">
+      <aside className="card stack clip-sidebar">
+        <div className="row">
+          <h2>Clip library</h2>
+          <button
+            className="btn primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void run(() => importAudioClip())}
+          >
+            Import audio
+          </button>
+        </div>
+        <div className="field">
+          <label htmlFor="clip-search">Search</label>
+          <input
+            id="clip-search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Name or description"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="clip-category-filter">Category</label>
+          <select
+            id="clip-category-filter"
+            value={category}
+            onChange={(event) => setCategory(event.target.value)}
+          >
+            <option value="">All categories</option>
+            {(state?.categories ?? []).map((entry) => (
+              <option key={entry} value={entry}>
+                {entry}
+              </option>
+            ))}
+          </select>
+        </div>
+        {filtered.length === 0 ? (
+          <EmptyState
+            title="No clips yet"
+            description="Save an instant replay or import WAV, MP3, OGG, FLAC, or AAC audio."
+          />
+        ) : (
+          <div className="device-list">
+            {filtered.map((clip) => (
+              <button
+                key={clip.id}
+                className={`device-row ${selected?.id === clip.id ? "active" : ""}`}
+                type="button"
+                onClick={() => void run(() => selectAudioClip(clip.id))}
+              >
+                <div>
+                  <strong>{clip.name}</strong>
+                  <div className="muted">
+                    {clip.durationSeconds.toFixed(1)}s
+                    {clip.category ? ` · ${clip.category}` : ""}
+                    {clip.missing ? " · missing" : ""}
+                  </div>
+                </div>
+                {clip.missing ? <span className="pill warn">Missing</span> : null}
+              </button>
+            ))}
+          </div>
+        )}
+      </aside>
+
+      <section className="stack clip-main">
+        {error ? (
+          <div className="error-panel" role="alert">
+            {error}
+          </div>
+        ) : null}
+        {notice ? (
+          <div className="banner" role="status">
+            {notice}
+          </div>
+        ) : null}
+
+        {!selected ? (
+          <EmptyState
+            title="Select a clip"
+            description="Choose a clip from the library to edit, preview, and export."
+          />
+        ) : (
+          <>
+            <section className="card stack">
+              <div className="row">
+                <h2>{selected.name}</h2>
+                {selected.missing ? <span className="pill warn">Missing file</span> : null}
+              </div>
+              {selected.missing ? (
+                <p className="danger-text">
+                  The original audio file is missing. Metadata is kept so you can rename or delete
+                  the clip, but playback and editing are unavailable.
+                </p>
+              ) : (
+                <>
+                  <WaveformCanvas
+                    peaks={peaks}
+                    durationSeconds={selected.durationSeconds}
+                    viewStart={viewStart}
+                    viewEnd={Math.min(selected.durationSeconds, viewEnd)}
+                    playhead={playhead}
+                    selectionStart={selectionStart}
+                    selectionEnd={selectionEnd}
+                    onSeek={(seconds) => {
+                      setPlayhead(seconds);
+                      void seekAudioPreview(seconds);
+                    }}
+                    onSelectionChange={(start, end) => {
+                      setSelectionStart(start);
+                      setSelectionEnd(end);
+                      void setAudioPreviewSelection(start, end);
+                    }}
+                  />
+                  <div className="row">
+                    <span className="muted">
+                      {formatTime(selectionStart ?? 0)} –{" "}
+                    {formatTime(selectionEnd ?? selected.durationSeconds)}
+                    </span>
+                    <span className="muted">Playhead {formatTime(playhead)}</span>
+                  </div>
+                  <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        const span = Math.max(0.05, (viewEnd - viewStart) / 2);
+                        const center = (viewStart + viewEnd) / 2;
+                        setViewStart(Math.max(0, center - span / 2));
+                        setViewEnd(Math.min(selected.durationSeconds, center + span / 2));
+                      }}
+                    >
+                      Zoom in
+                    </button>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        const span = Math.min(
+                          selected.durationSeconds,
+                          Math.max(0.05, (viewEnd - viewStart) * 2),
+                        );
+                        const center = (viewStart + viewEnd) / 2;
+                        setViewStart(Math.max(0, center - span / 2));
+                        setViewEnd(Math.min(selected.durationSeconds, center + span / 2));
+                      }}
+                    >
+                      Zoom out
+                    </button>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        const span = viewEnd - viewStart;
+                        setViewStart(Math.max(0, viewStart - span * 0.5));
+                        setViewEnd(Math.min(selected.durationSeconds, viewStart - span * 0.5 + span));
+                      }}
+                    >
+                      Scroll left
+                    </button>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        const span = viewEnd - viewStart;
+                        const nextStart = Math.min(
+                          Math.max(0, selected.durationSeconds - span),
+                          viewStart + span * 0.5,
+                        );
+                        setViewStart(nextStart);
+                        setViewEnd(Math.min(selected.durationSeconds, nextStart + span));
+                      }}
+                    >
+                      Scroll right
+                    </button>
+                    <button
+                      className="btn primary"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void playAudioPreview().then((playback) => setPlayhead(playback.positionSeconds))}
+                    >
+                      Play
+                    </button>
+                    <button className="btn" type="button" onClick={() => void pauseAudioPreview()}>
+                      Pause
+                    </button>
+                    <button className="btn" type="button" onClick={() => void stopAudioPreview()}>
+                      Stop
+                    </button>
+                    <button
+                      className="btn"
+                      type="button"
+                      disabled={!hasSelection}
+                      onClick={() => void previewAudioSelection()}
+                    >
+                      Preview selection
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+
+            <section className="card stack">
+              <h2>Editing</h2>
+              <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={!hasSelection || selected.missing || busy}
+                  onClick={() =>
+                    void applyRecipe({
+                      ...draftRecipe,
+                      trimStartSeconds: selectionStart ?? 0,
+                      trimEndSeconds: selectionEnd,
+                    })
+                  }
+                >
+                  Trim to selection
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={!hasSelection || selected.missing || busy}
+                  onClick={() =>
+                    void applyRecipe({
+                      ...draftRecipe,
+                      cuts: [
+                        ...draftRecipe.cuts,
+                        {
+                          startSeconds: selectionStart ?? 0,
+                          endSeconds: selectionEnd ?? 0,
+                        },
+                      ],
+                    })
+                  }
+                >
+                  Cut / delete selection
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={selected.missing || busy}
+                  onClick={() =>
+                    void run(() => splitAudioClip(selected.id, playhead || selected.durationSeconds / 2))
+                  }
+                >
+                  Split clip
+                </button>
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={selected.missing || busy}
+                  onClick={() => void applyRecipe(DEFAULT_EDIT_RECIPE)}
+                >
+                  Reset edits
+                </button>
+              </div>
+              <div className="field">
+                <label htmlFor="clip-gain">Volume ({Math.round(draftRecipe.gain * 100)}%)</label>
+                <input
+                  id="clip-gain"
+                  type="range"
+                  min={0}
+                  max={2}
+                  step={0.01}
+                  value={draftRecipe.gain}
+                  disabled={selected.missing}
+                  onChange={(event) =>
+                    setDraftRecipe({ ...draftRecipe, gain: Number(event.target.value) })
+                  }
+                  onMouseUp={(event) =>
+                    void applyRecipe({
+                      ...draftRecipe,
+                      gain: Number((event.target as HTMLInputElement).value),
+                    })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="clip-fade-in">Fade-in ({draftRecipe.fadeInSeconds.toFixed(2)}s)</label>
+                <input
+                  id="clip-fade-in"
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, selected.durationSeconds / 2)}
+                  step={0.01}
+                  value={draftRecipe.fadeInSeconds}
+                  disabled={selected.missing}
+                  onChange={(event) =>
+                    setDraftRecipe({ ...draftRecipe, fadeInSeconds: Number(event.target.value) })
+                  }
+                  onMouseUp={(event) =>
+                    void applyRecipe({
+                      ...draftRecipe,
+                      fadeInSeconds: Number((event.target as HTMLInputElement).value),
+                    })
+                  }
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="clip-fade-out">
+                  Fade-out ({draftRecipe.fadeOutSeconds.toFixed(2)}s)
+                </label>
+                <input
+                  id="clip-fade-out"
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, selected.durationSeconds / 2)}
+                  step={0.01}
+                  value={draftRecipe.fadeOutSeconds}
+                  disabled={selected.missing}
+                  onChange={(event) =>
+                    setDraftRecipe({ ...draftRecipe, fadeOutSeconds: Number(event.target.value) })
+                  }
+                  onMouseUp={(event) =>
+                    void applyRecipe({
+                      ...draftRecipe,
+                      fadeOutSeconds: Number((event.target as HTMLInputElement).value),
+                    })
+                  }
+                />
+              </div>
+            </section>
+
+            <ClipMetaForm
+              clip={selected}
+              categories={state?.categories ?? []}
+              newCategory={newCategory}
+              busy={busy}
+              onNewCategory={setNewCategory}
+              onSaveMeta={(fields) => void run(() => updateAudioClipMeta(selected.id, fields))}
+              onSave={() => void run(() => saveAudioClip(selected.id))}
+              onSaveAs={(name) => void run(() => saveAudioClipAs(selected.id, name))}
+              onDelete={() => void run(() => deleteAudioClip(selected.id))}
+              onExport={(format) =>
+                void exportAudioClip(selected.id, format)
+                  .then((path) => setNotice(`Exported ${path}.`))
+                  .catch((err: unknown) =>
+                    setError(err instanceof Error ? err.message : String(err)),
+                  )
+              }
+            />
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ClipMetaForm({
+  clip,
+  categories,
+  newCategory,
+  busy,
+  onNewCategory,
+  onSaveMeta,
+  onSave,
+  onSaveAs,
+  onDelete,
+  onExport,
+}: {
+  clip: ClipRecord;
+  categories: string[];
+  newCategory: string;
+  busy: boolean;
+  onNewCategory: (value: string) => void;
+  onSaveMeta: (fields: { name?: string; description?: string; category?: string }) => void;
+  onSave: () => void;
+  onSaveAs: (name: string) => void;
+  onDelete: () => void;
+  onExport: (format: "wav" | "ogg") => void;
+}) {
+  const [name, setName] = useState(clip.name);
+  const [description, setDescription] = useState(clip.description);
+  const [category, setCategory] = useState(clip.category);
+
+  useEffect(() => {
+    setName(clip.name);
+    setDescription(clip.description);
+    setCategory(clip.category);
+  }, [clip]);
+
+  return (
+    <section className="card stack">
+      <h2>Clip management</h2>
+      <div className="field">
+        <label htmlFor="clip-name">Name</label>
+        <input id="clip-name" value={name} onChange={(event) => setName(event.target.value)} />
+      </div>
+      <div className="field">
+        <label htmlFor="clip-description">Description</label>
+        <textarea
+          id="clip-description"
+          value={description}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="clip-category">Category</label>
+        <select
+          id="clip-category"
+          value={category}
+          onChange={(event) => setCategory(event.target.value)}
+        >
+          <option value="">Uncategorized</option>
+          {categories.map((entry) => (
+            <option key={entry} value={entry}>
+              {entry}
+            </option>
+          ))}
+          {category && !categories.includes(category) ? (
+            <option value={category}>{category}</option>
+          ) : null}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="clip-new-category">Create category</label>
+        <div className="row" style={{ justifyContent: "flex-start" }}>
+          <input
+            id="clip-new-category"
+            value={newCategory}
+            onChange={(event) => onNewCategory(event.target.value)}
+          />
+          <button
+            className="btn"
+            type="button"
+            disabled={!newCategory.trim()}
+            onClick={() => {
+              setCategory(newCategory.trim());
+              onSaveMeta({ category: newCategory.trim() });
+              onNewCategory("");
+            }}
+          >
+            Add category
+          </button>
+        </div>
+      </div>
+      <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
+        <button
+          className="btn"
+          type="button"
+          disabled={busy}
+          onClick={() => onSaveMeta({ name, description, category })}
+        >
+          Rename / update details
+        </button>
+        <button className="btn primary" type="button" disabled={busy || clip.missing} onClick={onSave}>
+          Save
+        </button>
+        <button
+          className="btn"
+          type="button"
+          disabled={busy || clip.missing}
+          onClick={() => onSaveAs(`${clip.name} copy`)}
+        >
+          Save as new clip
+        </button>
+        <button className="btn" type="button" disabled={busy} onClick={onDelete}>
+          Delete clip
+        </button>
+        <button
+          className="btn"
+          type="button"
+          disabled={busy || clip.missing}
+          onClick={() => onExport("wav")}
+        >
+          Export WAV
+        </button>
+        <button
+          className="btn"
+          type="button"
+          disabled={busy || clip.missing}
+          onClick={() => onExport("ogg")}
+        >
+          Export OGG
+        </button>
+      </div>
+    </section>
+  );
+}

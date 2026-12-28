@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Audio Studio module: instant replay capture and WAV export"
+description = "Audio Studio module: instant replay, clip library, and non-destructive editor"
 
 [dependencies]
 module-api = { workspace = true }
@@ -19,6 +19,13 @@ tracing = { workspace = true }
 parking_lot = { workspace = true }
 hound = { workspace = true }
 chrono = { workspace = true }
+rusqlite = { workspace = true }
+uuid = { workspace = true }
+symphonia = { workspace = true }
+rubato = { workspace = true }
+rusty_vorbis = { workspace = true }
+ogg = { workspace = true }
 
 [dev-dependencies]
 windows-utils-core = { workspace = true }
+tempfile = "3"

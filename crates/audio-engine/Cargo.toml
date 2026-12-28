@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "WASAPI capture, rolling replay buffer, and audio format conversion"
+description = "WASAPI capture and playback, rolling replay buffer, and audio format conversion"
 
 [dependencies]
 serde = { workspace = true }

@@ -209,12 +209,85 @@ export interface AudioStudioApp {
 }
 
 export interface SavedReplay {
+  id: string | null;
   filename: string;
   path: string;
   timestamp: string;
   durationSeconds: number;
   source: string;
+  missing: boolean;
 }
+
+export interface CutRange {
+  startSeconds: number;
+  endSeconds: number;
+}
+
+export interface EditRecipe {
+  trimStartSeconds: number;
+  trimEndSeconds: number | null;
+  cuts: CutRange[];
+  gain: number;
+  fadeInSeconds: number;
+  fadeOutSeconds: number;
+}
+
+export interface ClipRecord {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  sourceKind: string;
+  sourceInfo: string;
+  originalPath: string;
+  renderedPath: string | null;
+  durationSeconds: number;
+  sampleRate: number;
+  channels: number;
+  createdAt: string;
+  updatedAt: string;
+  editRecipe: EditRecipe;
+  missing: boolean;
+}
+
+export interface PlaybackSnapshot {
+  status: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  selectionStart: number | null;
+  selectionEnd: number | null;
+  previewSelection: boolean;
+}
+
+export interface WaveformPeak {
+  min: number;
+  max: number;
+}
+
+export interface WaveformView {
+  clipId: string;
+  durationSeconds: number;
+  frames: number;
+  peaks: WaveformPeak[];
+}
+
+export interface ClipEditorState {
+  clips: ClipRecord[];
+  categories: string[];
+  selected: ClipRecord | null;
+  playback: PlaybackSnapshot;
+  lastError: string | null;
+  lastNotice: string | null;
+}
+
+export const DEFAULT_EDIT_RECIPE: EditRecipe = {
+  trimStartSeconds: 0,
+  trimEndSeconds: null,
+  cuts: [],
+  gain: 1,
+  fadeInSeconds: 0,
+  fadeOutSeconds: 0,
+};
 
 export interface AudioStudioState {
   settings: AudioStudioSettings;
@@ -228,6 +301,8 @@ export interface AudioStudioState {
   lastError: string | null;
   lastNotice: string | null;
   lastSaved: SavedReplay | null;
+  lastSavedClipId: string | null;
+  openEditorClipId: string | null;
   shortcutRegistered: boolean;
   shortcutError: string | null;
 }
