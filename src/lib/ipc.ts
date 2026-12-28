@@ -30,7 +30,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Toggle the default playback device between two outputs with a global shortcut.",
     icon: "speaker",
-    version: "0.1.1",
+    version: "0.1.2",
     capabilities: ["settings", "audioDevices", "globalShortcut"],
     initialized: true,
     error: null,
@@ -41,7 +41,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Play YouTube audio through a dedicated output device without changing the system default.",
     icon: "play",
-    version: "0.1.1",
+    version: "0.1.2",
     capabilities: ["settings", "processAudioRouting", "embeddedPlayback"],
     initialized: true,
     error: null,
@@ -52,7 +52,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Investigate whether Discord Input Profile can be switched in the background without interfering with a game.",
     icon: "mic",
-    version: "0.1.1",
+    version: "0.1.2",
     capabilities: ["settings", "globalShortcut"],
     initialized: true,
     error: null,
@@ -299,7 +299,7 @@ export async function getHealth(): Promise<HealthStatus> {
   if (!isTauriRuntime()) {
     return {
       ok: true,
-      appVersion: "0.1.1",
+      appVersion: "0.1.2",
       databaseOk: true,
       moduleCount: FALLBACK_MODULES.length,
       failedModules: 0,
@@ -312,7 +312,7 @@ export async function getDiagnostics(): Promise<Diagnostics> {
   if (!isTauriRuntime()) {
     return {
       appName: "Windows Utils",
-      appVersion: "0.1.1",
+      appVersion: "0.1.2",
       databasePath: "(browser preview)",
       databaseOk: true,
       schemaVersion: 2,
