@@ -13,7 +13,7 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
 | `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
 | `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
-| `crates/audio-engine` | WASAPI capture, device/session enumeration, rolling replay buffer |
+| `crates/audio-engine` | WASAPI capture and preview playback, device/session enumeration, rolling replay buffer |
 | `crates/audio-studio` | Module 3, depends on `module-api` + `audio-engine` |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
@@ -147,6 +147,14 @@ Capture modes:
 
 The host shortcut registry maps `AudioSwitcherToggle` and `AudioStudioSaveReplay` independently, rejects duplicate combinations, and unregisters every shortcut on exit. Capture never changes the Windows default playback or recording device.
 
+## Audio Studio Clip Editor (Milestone 2)
+
+Clip metadata lives in `%APPDATA%\WindowsUtils\audio\audio-library.db` with the same WAL, foreign-key, and versioned-migration pattern as `settings.db`. Files stay under `%APPDATA%\WindowsUtils\audio\` in `originals\`, `clips\`, `imports\`, and `exports\`. Instant Replay saves register automatically, and existing WAVs in `originals\` are indexed on startup. Missing files keep their library rows and surface a `missing` status.
+
+Imports decode through Symphonia (WAV, MP3, OGG, FLAC, AAC/M4A) into 48 kHz stereo `f32`, resampling with Rubato when needed. Edits are a non-destructive recipe: trim, cut, split, gain, fade-in, and fade-out. Original recordings stay untouched until the user deletes a clip. Save, Save As, and Export render the recipe; preview playback applies it live through a dedicated WASAPI engine. Waveform peaks are multi-resolution min/max arrays computed off the audio thread so the canvas never receives raw PCM.
+
+When **Auto-open in editor on save** is enabled, Save Replay (button or hotkey) opens the Clip Editor with the new recording.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:
@@ -187,8 +195,16 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `clear_audio_studio_buffer` | Drop buffered audio without stopping capture |
 | `set_audio_studio_buffer_duration` | Change the 5–15 second replay window |
 | `set_audio_studio_capture_source` | Switch system, application, or microphone capture |
-| `save_audio_studio_replay` | Snapshot the buffer and write a WAV on a worker thread |
+| `save_audio_studio_replay` | Snapshot the buffer, write a WAV, and register the clip |
 | `refresh_audio_studio_sources` | Re-enumerate devices and audio-producing apps |
+| `get_audio_clip_editor_state` | Clip library, selection, categories, and preview transport |
+| `select_audio_clip` / `import_audio_clip` | Load a library clip or import an audio file |
+| `update_audio_clip_meta` / `update_audio_clip_recipe` | Rename, describe, categorize, or edit a clip |
+| `save_audio_clip` / `save_audio_clip_as` / `split_audio_clip` / `delete_audio_clip` | Persist, duplicate, split, or delete a clip |
+| `export_audio_clip` | Render the edit recipe to WAV or OGG |
+| `get_audio_waveform` | Multi-resolution peaks for the visible timeline |
+| `play_audio_preview` / `pause_audio_preview` / `stop_audio_preview` / `seek_audio_preview` | Preview transport |
+| `set_audio_preview_selection` / `preview_audio_selection` | Selection preview |
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |

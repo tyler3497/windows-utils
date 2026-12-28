@@ -8,6 +8,10 @@ import {
   type AudioDevice,
   type AudioStudioSettings,
   type AudioStudioState,
+  type ClipEditorState,
+  type EditRecipe,
+  type PlaybackSnapshot,
+  type WaveformView,
   type AudioSwitcherSettings,
   type AudioSwitcherState,
   type DeviceSlot,
@@ -151,7 +155,7 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
       {
         key: "autoOpenEditorOnSave",
         label: "Auto-open in editor on save",
-        description: "Stored for the upcoming editor. Saving a replay does not open an editor yet.",
+        description: "Open the Clip Editor with the new recording after Save Replay.",
         kind: "boolean",
         default: false,
       },
@@ -600,18 +604,53 @@ export async function saveAudioStudioReplay(): Promise<AudioStudioState> {
     const timestamp = new Date().toISOString();
     const filename = `replay-preview-${Date.now()}.wav`;
     previewStudioSaved = {
+      id: `preview-${Date.now()}`,
       filename,
       path: `(browser preview)/${filename}`,
       timestamp,
       durationSeconds: previewStudioSeconds,
       source: previewStudioSettings().captureMode,
+      missing: false,
     };
     previewStudioRecordings = [previewStudioSaved, ...previewStudioRecordings];
     previewStudioNotice = `Saved replay ${filename}.`;
+    previewEditorClips = [
+      {
+        id: previewStudioSaved.id ?? filename,
+        name: filename.replace(/\.wav$/, ""),
+        description: "",
+        category: "",
+        sourceKind: "replay",
+        sourceInfo: previewStudioSaved.source,
+        originalPath: previewStudioSaved.path,
+        renderedPath: null,
+        durationSeconds: previewStudioSaved.durationSeconds,
+        sampleRate: 48_000,
+        channels: 2,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        editRecipe: {
+          trimStartSeconds: 0,
+          trimEndSeconds: null,
+          cuts: [],
+          gain: 1,
+          fadeInSeconds: 0,
+          fadeOutSeconds: 0,
+        },
+        missing: false,
+      },
+      ...previewEditorClips,
+    ];
+    previewSelectedClip = previewEditorClips[0] ?? null;
     const state = previewStudioState();
     emitPreviewStudioState(state);
     for (const listener of previewStudioSavedListeners) {
       listener(state);
+    }
+    if (state.settings.autoOpenEditorOnSave && state.lastSavedClipId) {
+      for (const listener of previewOpenEditorListeners) {
+        listener(state.lastSavedClipId);
+      }
     }
     return state;
   }
@@ -651,6 +690,256 @@ export async function subscribeAudioStudioSaved(
   return listen<AudioStudioState>("audio-studio://saved", (event) => {
     onChange(event.payload);
   });
+}
+
+const previewOpenEditorListeners = new Set<(clipId: string) => void>();
+const previewPlayheadListeners = new Set<(state: PlaybackSnapshot) => void>();
+let previewEditorClips: ClipEditorState["clips"] = [];
+let previewSelectedClip: ClipEditorState["selected"] = null;
+let previewPlayback: PlaybackSnapshot = {
+  status: "stopped",
+  positionSeconds: 0,
+  durationSeconds: 0,
+  selectionStart: null,
+  selectionEnd: null,
+  previewSelection: false,
+};
+
+function previewEditorState(): ClipEditorState {
+  return {
+    clips: previewEditorClips,
+    categories: Array.from(
+      new Set(previewEditorClips.map((clip) => clip.category).filter(Boolean)),
+    ),
+    selected: previewSelectedClip,
+    playback: previewPlayback,
+    lastError: null,
+    lastNotice: null,
+  };
+}
+
+export async function subscribeAudioStudioOpenEditor(
+  onChange: (clipId: string) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewOpenEditorListeners.add(onChange);
+    return () => {
+      previewOpenEditorListeners.delete(onChange);
+    };
+  }
+  return listen<{ clipId: string }>("audio-studio://open-editor", (event) => {
+    onChange(event.payload.clipId);
+  });
+}
+
+export async function subscribeAudioPlayhead(
+  onChange: (state: PlaybackSnapshot) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewPlayheadListeners.add(onChange);
+    return () => {
+      previewPlayheadListeners.delete(onChange);
+    };
+  }
+  return listen<PlaybackSnapshot>("audio-studio://playhead", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function getAudioClipEditorState(
+  query?: string,
+  category?: string,
+): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    const state = previewEditorState();
+    const needle = query?.trim().toLowerCase();
+    return {
+      ...state,
+      clips: state.clips.filter((clip) => {
+        const matchesQuery = !needle
+          ? true
+          : clip.name.toLowerCase().includes(needle) ||
+            clip.description.toLowerCase().includes(needle);
+        const matchesCategory = !category ? true : clip.category === category;
+        return matchesQuery && matchesCategory;
+      }),
+    };
+  }
+  return call<ClipEditorState>("get_audio_clip_editor_state", { query, category });
+}
+
+export async function selectAudioClip(clipId: string): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    previewSelectedClip = previewEditorClips.find((clip) => clip.id === clipId) ?? null;
+    previewPlayback = {
+      ...previewPlayback,
+      durationSeconds: previewSelectedClip?.durationSeconds ?? 0,
+      positionSeconds: 0,
+      status: "stopped",
+    };
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("select_audio_clip", { clipId });
+}
+
+export async function importAudioClip(): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    throw new Error("Import is available in the desktop app.");
+  }
+  return call<ClipEditorState>("import_audio_clip");
+}
+
+export async function updateAudioClipMeta(
+  clipId: string,
+  fields: { name?: string; description?: string; category?: string },
+): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    previewEditorClips = previewEditorClips.map((clip) =>
+      clip.id === clipId ? { ...clip, ...fields } : clip,
+    );
+    if (previewSelectedClip?.id === clipId) {
+      previewSelectedClip = { ...previewSelectedClip, ...fields };
+    }
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("update_audio_clip_meta", { clipId, ...fields });
+}
+
+export async function updateAudioClipRecipe(
+  clipId: string,
+  recipe: EditRecipe,
+): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    previewEditorClips = previewEditorClips.map((clip) =>
+      clip.id === clipId ? { ...clip, editRecipe: recipe } : clip,
+    );
+    if (previewSelectedClip?.id === clipId) {
+      previewSelectedClip = { ...previewSelectedClip, editRecipe: recipe };
+    }
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("update_audio_clip_recipe", { clipId, recipe });
+}
+
+export async function saveAudioClip(clipId: string): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("save_audio_clip", { clipId });
+}
+
+export async function saveAudioClipAs(clipId: string, name: string): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("save_audio_clip_as", { clipId, name });
+}
+
+export async function splitAudioClip(clipId: string, atSeconds: number): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("split_audio_clip", { clipId, atSeconds });
+}
+
+export async function deleteAudioClip(clipId: string): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    previewEditorClips = previewEditorClips.filter((clip) => clip.id !== clipId);
+    if (previewSelectedClip?.id === clipId) {
+      previewSelectedClip = previewEditorClips[0] ?? null;
+    }
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("delete_audio_clip", { clipId });
+}
+
+export async function exportAudioClip(clipId: string, format: "wav" | "ogg"): Promise<string> {
+  if (!isTauriRuntime()) {
+    throw new Error("Export is available in the desktop app.");
+  }
+  return call<string>("export_audio_clip", { clipId, format });
+}
+
+export async function getAudioWaveform(
+  clipId: string,
+  startSeconds: number,
+  endSeconds: number,
+  buckets: number,
+): Promise<WaveformView> {
+  if (!isTauriRuntime()) {
+    const peaks = Array.from({ length: Math.max(8, buckets) }, (_, index) => {
+      const wave = Math.sin(index / 3) * 0.6;
+      return { min: -Math.abs(wave), max: Math.abs(wave) };
+    });
+    return {
+      clipId,
+      durationSeconds: previewSelectedClip?.durationSeconds ?? 1,
+      frames: 48_000,
+      peaks,
+    };
+  }
+  return call<WaveformView>("get_audio_waveform", {
+    clipId,
+    startSeconds,
+    endSeconds,
+    buckets,
+  });
+}
+
+export async function playAudioPreview(): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, status: "playing" };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("play_audio_preview");
+}
+
+export async function pauseAudioPreview(): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, status: "paused" };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("pause_audio_preview");
+}
+
+export async function stopAudioPreview(): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, status: "stopped", positionSeconds: 0 };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("stop_audio_preview");
+}
+
+export async function seekAudioPreview(seconds: number): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, positionSeconds: seconds };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("seek_audio_preview", { seconds });
+}
+
+export async function setAudioPreviewSelection(
+  start: number | null,
+  end: number | null,
+): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = { ...previewPlayback, selectionStart: start, selectionEnd: end };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("set_audio_preview_selection", { start, end });
+}
+
+export async function previewAudioSelection(): Promise<PlaybackSnapshot> {
+  if (!isTauriRuntime()) {
+    previewPlayback = {
+      ...previewPlayback,
+      status: "playing",
+      previewSelection: true,
+      positionSeconds: previewPlayback.selectionStart ?? 0,
+    };
+    return previewPlayback;
+  }
+  return call<PlaybackSnapshot>("preview_audio_selection");
 }
 
 export async function subscribeAudioSwitcher(
@@ -832,6 +1121,9 @@ function previewStudioState(): AudioStudioState {
     lastError: null,
     lastNotice: previewStudioNotice,
     lastSaved: previewStudioSaved,
+    lastSavedClipId: previewStudioSaved?.id ?? null,
+    openEditorClipId:
+      settings.autoOpenEditorOnSave && previewStudioSaved?.id ? previewStudioSaved.id : null,
     shortcutRegistered: settings.saveReplayHotkeyEnabled,
     shortcutError: null,
   };

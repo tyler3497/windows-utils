@@ -1,5 +1,8 @@
+use audio_engine::PlaybackSnapshot;
 use audio_service::AudioDevice;
-use audio_studio::{AudioStudioSettings, AudioStudioSnapshot};
+use audio_studio::{
+    AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe, WaveformView,
+};
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
 use serde::Serialize;
@@ -397,9 +400,21 @@ pub fn save_audio_studio_replay(
     state: State<AppState>,
 ) -> CommandResult<AudioStudioSnapshot> {
     let snapshot = state.audio_studio.save_replay()?;
+    emit_studio_saved(&app, &snapshot);
+    Ok(snapshot)
+}
+
+fn emit_studio_saved(app: &AppHandle, snapshot: &AudioStudioSnapshot) {
     let _ = app.emit("audio-studio://changed", snapshot.clone());
     let _ = app.emit("audio-studio://saved", snapshot.clone());
-    Ok(snapshot)
+    if snapshot.settings.auto_open_editor_on_save {
+        if let Some(clip_id) = snapshot.last_saved_clip_id.clone() {
+            let _ = app.emit(
+                "audio-studio://open-editor",
+                serde_json::json!({ "clipId": clip_id }),
+            );
+        }
+    }
 }
 
 #[tauri::command]
@@ -410,6 +425,164 @@ pub fn refresh_audio_studio_sources(
     let snapshot = state.audio_studio.snapshot()?;
     let _ = app.emit("audio-studio://changed", snapshot.clone());
     Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn get_audio_clip_editor_state(
+    state: State<AppState>,
+    query: Option<String>,
+    category: Option<String>,
+) -> CommandResult<ClipEditorState> {
+    Ok(state
+        .audio_studio
+        .editor_state(query.as_deref(), category.as_deref())?)
+}
+
+#[tauri::command]
+pub fn select_audio_clip(
+    state: State<AppState>,
+    clip_id: String,
+) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.select_clip(&clip_id)?)
+}
+
+#[tauri::command]
+pub fn import_audio_clip(state: State<AppState>) -> CommandResult<ClipEditorState> {
+    let picked = rfd::FileDialog::new()
+        .add_filter("Audio", &["wav", "mp3", "ogg", "flac", "aac", "m4a", "mp4"])
+        .set_title("Import audio")
+        .pick_file();
+    let Some(path) = picked else {
+        return Ok(state.audio_studio.editor_state(None, None)?);
+    };
+    Ok(state.audio_studio.import_clip(&path)?)
+}
+
+#[tauri::command]
+pub fn update_audio_clip_meta(
+    state: State<AppState>,
+    clip_id: String,
+    name: Option<String>,
+    description: Option<String>,
+    category: Option<String>,
+) -> CommandResult<ClipEditorState> {
+    Ok(state
+        .audio_studio
+        .update_clip_meta(&clip_id, name, description, category)?)
+}
+
+#[tauri::command]
+pub fn update_audio_clip_recipe(
+    state: State<AppState>,
+    clip_id: String,
+    recipe: EditRecipe,
+) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.update_recipe(&clip_id, recipe)?)
+}
+
+#[tauri::command]
+pub fn save_audio_clip(state: State<AppState>, clip_id: String) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.save_clip(&clip_id)?)
+}
+
+#[tauri::command]
+pub fn save_audio_clip_as(
+    state: State<AppState>,
+    clip_id: String,
+    name: String,
+) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.save_clip_as(&clip_id, &name)?)
+}
+
+#[tauri::command]
+pub fn split_audio_clip(
+    state: State<AppState>,
+    clip_id: String,
+    at_seconds: f32,
+) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.split_clip(&clip_id, at_seconds)?)
+}
+
+#[tauri::command]
+pub fn delete_audio_clip(
+    state: State<AppState>,
+    clip_id: String,
+) -> CommandResult<ClipEditorState> {
+    Ok(state.audio_studio.delete_clip(&clip_id)?)
+}
+
+#[tauri::command]
+pub fn export_audio_clip(
+    state: State<AppState>,
+    clip_id: String,
+    format: String,
+) -> CommandResult<String> {
+    let extension = if format.eq_ignore_ascii_case("ogg") {
+        "ogg"
+    } else {
+        "wav"
+    };
+    let picked = rfd::FileDialog::new()
+        .add_filter(extension.to_uppercase(), &[extension])
+        .set_file_name(format!("clip.{extension}"))
+        .set_title("Export clip")
+        .save_file();
+    let path = state
+        .audio_studio
+        .export_clip(&clip_id, &format, picked.as_deref())?;
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+pub fn get_audio_waveform(
+    state: State<AppState>,
+    clip_id: String,
+    start_seconds: f32,
+    end_seconds: f32,
+    buckets: usize,
+) -> CommandResult<WaveformView> {
+    Ok(state
+        .audio_studio
+        .waveform(&clip_id, start_seconds, end_seconds, buckets)?)
+}
+
+#[tauri::command]
+pub fn play_audio_preview(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.play_preview()?)
+}
+
+#[tauri::command]
+pub fn pause_audio_preview(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.pause_preview()?)
+}
+
+#[tauri::command]
+pub fn stop_audio_preview(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.stop_preview()?)
+}
+
+#[tauri::command]
+pub fn seek_audio_preview(state: State<AppState>, seconds: f32) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.seek_preview(seconds)?)
+}
+
+#[tauri::command]
+pub fn set_audio_preview_selection(
+    state: State<AppState>,
+    start: Option<f32>,
+    end: Option<f32>,
+) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.set_preview_selection(start, end)?)
+}
+
+#[tauri::command]
+pub fn preview_audio_selection(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.preview_selection()?)
+}
+
+#[tauri::command]
+pub fn get_audio_playback_state(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
+    Ok(state.audio_studio.playback_snapshot())
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

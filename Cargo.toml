@@ -41,6 +41,12 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 parking_lot = "0.12"
 url = "2"
 hound = "3.5"
+uuid = { version = "1", features = ["v4", "serde"] }
+symphonia = { version = "0.5", default-features = false, features = ["aac", "flac", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+rubato = "0.16"
+rusty_vorbis = "0.6"
+ogg = "0.9"
+rfd = "0.15"
 
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }

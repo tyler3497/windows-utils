@@ -544,7 +544,7 @@ function AudioStudioSettingsSection() {
       </div>
       <SettingToggle
         label="Auto-open in editor on save"
-        description="Stored for the upcoming editor. Saving a replay does not open an editor yet."
+        description="Open the Clip Editor with the new recording after Save Replay."
         checked={Boolean(values.autoOpenEditorOnSave ?? false)}
         onChange={(autoOpenEditorOnSave) => void save({ ...values, autoOpenEditorOnSave })}
       />

@@ -92,12 +92,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 warn!(error = %err, "failed to restore YouTube player output on startup");
             }
 
-            let originals_dir = app_data.join("audio").join("originals");
+            let audio_root = app_data.join("audio");
             let audio_studio = Arc::new(
-                AudioStudioController::new(db.clone(), event_bus.clone(), originals_dir).map_err(
-                    |err| {
-                        std::io::Error::other(format!("failed to start Audio Studio: {err}"))
-                    },
+                AudioStudioController::new(db.clone(), event_bus.clone(), audio_root).map_err(
+                    |err| std::io::Error::other(format!("failed to start Audio Studio: {err}")),
                 )?,
             );
 
@@ -132,6 +130,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::apply_window_preferences(app.handle(), &settings);
             commands::apply_autostart(app.handle(), settings.launch_at_startup);
             updater::spawn_startup_update_check(app.handle().clone());
+            let playhead_app = app.handle().clone();
+            audio_studio.set_playhead_callback(move |snapshot| {
+                let _ = playhead_app.emit("audio-studio://playhead", snapshot);
+            });
 
             spawn_audio_event_forwarder(
                 app.handle().clone(),
@@ -203,6 +205,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::set_audio_studio_capture_source,
             commands::save_audio_studio_replay,
             commands::refresh_audio_studio_sources,
+            commands::get_audio_clip_editor_state,
+            commands::select_audio_clip,
+            commands::import_audio_clip,
+            commands::update_audio_clip_meta,
+            commands::update_audio_clip_recipe,
+            commands::save_audio_clip,
+            commands::save_audio_clip_as,
+            commands::split_audio_clip,
+            commands::delete_audio_clip,
+            commands::export_audio_clip,
+            commands::get_audio_waveform,
+            commands::play_audio_preview,
+            commands::pause_audio_preview,
+            commands::stop_audio_preview,
+            commands::seek_audio_preview,
+            commands::set_audio_preview_selection,
+            commands::preview_audio_selection,
+            commands::get_audio_playback_state,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,
