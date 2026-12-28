@@ -17,9 +17,12 @@ import {
   splitAudioClip,
   stopAudioPreview,
   subscribeAudioPlayhead,
+  addClipToSoundboard,
+  getSoundboardState,
   updateAudioClipMeta,
   updateAudioClipRecipe,
 } from "../../lib/ipc";
+import type { SoundboardPage } from "../../types";
 import { subscribeSafely } from "../../lib/subscribe";
 import type { ClipEditorState, ClipRecord, EditRecipe, WaveformPeak } from "../../types";
 import { DEFAULT_EDIT_RECIPE } from "../../types";
@@ -44,6 +47,8 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
   const [playhead, setPlayhead] = useState(0);
   const [draftRecipe, setDraftRecipe] = useState<EditRecipe>(DEFAULT_EDIT_RECIPE);
   const [newCategory, setNewCategory] = useState("");
+  const [soundboardPages, setSoundboardPages] = useState<SoundboardPage[]>([]);
+  const [soundboardPageId, setSoundboardPageId] = useState("");
 
   const selected = state?.selected ?? null;
   const refresh = useCallback(async () => {
@@ -62,6 +67,15 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    void getSoundboardState()
+      .then((board) => {
+        setSoundboardPages(board.pages);
+        setSoundboardPageId((current) => current || board.pages[0]?.id || "");
+      })
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!initialClipId) {
@@ -490,6 +504,19 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                     setError(err instanceof Error ? err.message : String(err)),
                   )
               }
+              soundboardPages={soundboardPages}
+              soundboardPageId={soundboardPageId}
+              onSoundboardPage={setSoundboardPageId}
+              onAddToSoundboard={() =>
+                void addClipToSoundboard(selected.id, soundboardPageId || undefined)
+                  .then((board) => {
+                    setSoundboardPages(board.pages);
+                    setNotice(`Added ${selected.name} to the soundboard.`);
+                  })
+                  .catch((err: unknown) =>
+                    setError(err instanceof Error ? err.message : String(err)),
+                  )
+              }
             />
           </>
         )}
@@ -509,6 +536,10 @@ function ClipMetaForm({
   onSaveAs,
   onDelete,
   onExport,
+  soundboardPages,
+  soundboardPageId,
+  onSoundboardPage,
+  onAddToSoundboard,
 }: {
   clip: ClipRecord;
   categories: string[];
@@ -520,6 +551,10 @@ function ClipMetaForm({
   onSaveAs: (name: string) => void;
   onDelete: () => void;
   onExport: (format: "wav" | "ogg") => void;
+  soundboardPages: SoundboardPage[];
+  soundboardPageId: string;
+  onSoundboardPage: (pageId: string) => void;
+  onAddToSoundboard: () => void;
 }) {
   const [name, setName] = useState(clip.name);
   const [description, setDescription] = useState(clip.description);
@@ -624,6 +659,28 @@ function ClipMetaForm({
           onClick={() => onExport("ogg")}
         >
           Export OGG
+        </button>
+      </div>
+      <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap", gap: 8 }}>
+        <label htmlFor="clip-soundboard-page">Add to Soundboard</label>
+        <select
+          id="clip-soundboard-page"
+          value={soundboardPageId}
+          onChange={(event) => onSoundboardPage(event.target.value)}
+        >
+          {soundboardPages.map((page) => (
+            <option key={page.id} value={page.id}>
+              {page.name}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn primary"
+          type="button"
+          disabled={busy || clip.missing}
+          onClick={onAddToSoundboard}
+        >
+          Add to Soundboard
         </button>
       </div>
     </section>

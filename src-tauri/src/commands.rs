@@ -1,7 +1,8 @@
 use audio_engine::PlaybackSnapshot;
 use audio_service::AudioDevice;
 use audio_studio::{
-    AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe, WaveformView,
+    AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe, SoundboardButtonDraft,
+    SoundboardSettings, SoundboardState, WaveformView,
 };
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
@@ -583,6 +584,250 @@ pub fn preview_audio_selection(state: State<AppState>) -> CommandResult<Playback
 #[tauri::command]
 pub fn get_audio_playback_state(state: State<AppState>) -> CommandResult<PlaybackSnapshot> {
     Ok(state.audio_studio.playback_snapshot())
+}
+
+fn emit_soundboard(app: &AppHandle, state: SoundboardState) -> SoundboardState {
+    let _ = app.emit("audio-studio://soundboard", state.clone());
+    state
+}
+
+#[tauri::command]
+pub fn get_soundboard_state(
+    state: State<AppState>,
+    query: Option<String>,
+) -> CommandResult<SoundboardState> {
+    Ok(state.audio_studio.soundboard_state(query.as_deref())?)
+}
+
+#[tauri::command]
+pub fn create_soundboard_page(
+    app: AppHandle,
+    state: State<AppState>,
+    name: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.create_soundboard_page(&name)?,
+    ))
+}
+
+#[tauri::command]
+pub fn rename_soundboard_page(
+    app: AppHandle,
+    state: State<AppState>,
+    page_id: String,
+    name: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.rename_soundboard_page(&page_id, &name)?,
+    ))
+}
+
+#[tauri::command]
+pub fn delete_soundboard_page(
+    app: AppHandle,
+    state: State<AppState>,
+    page_id: String,
+) -> CommandResult<SoundboardState> {
+    shortcut::apply_soundboard_hotkeys(&app);
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.delete_soundboard_page(&page_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn reorder_soundboard_pages(
+    app: AppHandle,
+    state: State<AppState>,
+    page_ids: Vec<String>,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.reorder_soundboard_pages(&page_ids)?,
+    ))
+}
+
+#[tauri::command]
+pub fn create_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    draft: SoundboardButtonDraft,
+) -> CommandResult<SoundboardState> {
+    let snapshot = state.audio_studio.create_soundboard_button(draft)?;
+    shortcut::apply_soundboard_hotkeys(&app);
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .soundboard_state(None)
+            .unwrap_or(snapshot),
+    ))
+}
+
+#[tauri::command]
+pub fn update_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+    draft: SoundboardButtonDraft,
+) -> CommandResult<SoundboardState> {
+    let snapshot = state
+        .audio_studio
+        .update_soundboard_button(&button_id, draft)?;
+    shortcut::apply_soundboard_hotkeys(&app);
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .soundboard_state(None)
+            .unwrap_or(snapshot),
+    ))
+}
+
+#[tauri::command]
+pub fn delete_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    let snapshot = state.audio_studio.delete_soundboard_button(&button_id)?;
+    shortcut::apply_soundboard_hotkeys(&app);
+    Ok(emit_soundboard(&app, snapshot))
+}
+
+#[tauri::command]
+pub fn reorder_soundboard_buttons(
+    app: AppHandle,
+    state: State<AppState>,
+    page_id: String,
+    button_ids: Vec<String>,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .reorder_soundboard_buttons(&page_id, &button_ids)?,
+    ))
+}
+
+#[tauri::command]
+pub fn add_clip_to_soundboard(
+    app: AppHandle,
+    state: State<AppState>,
+    clip_id: String,
+    page_id: Option<String>,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .add_clip_to_soundboard(&clip_id, page_id.as_deref())?,
+    ))
+}
+
+#[tauri::command]
+pub fn update_soundboard_settings(
+    app: AppHandle,
+    state: State<AppState>,
+    settings: SoundboardSettings,
+) -> CommandResult<SoundboardState> {
+    let snapshot = state.audio_studio.update_soundboard_settings(settings)?;
+    shortcut::apply_soundboard_hotkeys(&app);
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .soundboard_state(None)
+            .unwrap_or(snapshot),
+    ))
+}
+
+#[tauri::command]
+pub fn play_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.play_soundboard_button(&button_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn stop_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.stop_soundboard_button(&button_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn pause_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.pause_soundboard_button(&button_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn resume_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.resume_soundboard_button(&button_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn restart_soundboard_button(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.restart_soundboard_button(&button_id)?,
+    ))
+}
+
+#[tauri::command]
+pub fn set_soundboard_button_loop(
+    app: AppHandle,
+    state: State<AppState>,
+    button_id: String,
+    looping: bool,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state
+            .audio_studio
+            .set_soundboard_button_loop(&button_id, looping)?,
+    ))
+}
+
+#[tauri::command]
+pub fn stop_all_soundboard(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<SoundboardState> {
+    Ok(emit_soundboard(
+        &app,
+        state.audio_studio.stop_all_soundboard()?,
+    ))
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

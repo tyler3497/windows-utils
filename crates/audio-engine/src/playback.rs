@@ -176,7 +176,7 @@ impl MockPlaybackSink {
         self.written.lock().clear();
     }
 
-    fn push(&self, samples: &[f32]) {
+    pub(crate) fn push(&self, samples: &[f32]) {
         self.written.lock().extend_from_slice(samples);
     }
 }

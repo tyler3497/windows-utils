@@ -11,7 +11,12 @@ import {
   type ClipEditorState,
   type EditRecipe,
   type PlaybackSnapshot,
+  type SoundboardButtonDraft,
+  type SoundboardPlaybackSnapshot,
+  type SoundboardSettings,
+  type SoundboardState,
   type WaveformView,
+  DEFAULT_SOUNDBOARD_SETTINGS,
   type AudioSwitcherSettings,
   type AudioSwitcherState,
   type DeviceSlot,
@@ -940,6 +945,324 @@ export async function previewAudioSelection(): Promise<PlaybackSnapshot> {
     return previewPlayback;
   }
   return call<PlaybackSnapshot>("preview_audio_selection");
+}
+
+const previewSoundboardListeners = new Set<(state: SoundboardState) => void>();
+const previewSoundboardPlaybackListeners = new Set<(state: SoundboardPlaybackSnapshot) => void>();
+let previewSoundboardPages: SoundboardState["pages"] = [{ id: "preview-page", name: "Main", sortOrder: 0 }];
+let previewSoundboardButtons: SoundboardState["buttons"] = [];
+let previewSoundboardSettings: SoundboardSettings = { ...DEFAULT_SOUNDBOARD_SETTINGS };
+let previewSoundboardPlayback: SoundboardPlaybackSnapshot = {
+  voices: [],
+  masterVolume: 1,
+  overlapMode: "allowOverlap",
+  activeVoiceCount: 0,
+};
+
+function previewSoundboardState(): SoundboardState {
+  return {
+    pages: previewSoundboardPages,
+    buttons: previewSoundboardButtons.map((button) => {
+      const clip = previewEditorClips.find((entry) => entry.id === button.clipId);
+      return {
+        ...button,
+        clipName: clip?.name ?? button.clipName,
+        missing: clip ? clip.missing : true,
+      };
+    }),
+    settings: previewSoundboardSettings,
+    playback: previewSoundboardPlayback,
+    clips: previewEditorClips,
+    renderDevices: previewStudioState().renderDevices,
+    lastError: null,
+    lastNotice: null,
+    stopAllHotkeyError: null,
+  };
+}
+
+function emitPreviewSoundboard(state: SoundboardState = previewSoundboardState()) {
+  for (const listener of previewSoundboardListeners) {
+    listener(state);
+  }
+  return state;
+}
+
+export async function getSoundboardState(query?: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    const state = previewSoundboardState();
+    const needle = query?.trim().toLowerCase();
+    if (!needle) {
+      return state;
+    }
+    return {
+      ...state,
+      buttons: state.buttons.filter(
+        (button) =>
+          button.name.toLowerCase().includes(needle) ||
+          (button.clipName ?? "").toLowerCase().includes(needle),
+      ),
+    };
+  }
+  return call<SoundboardState>("get_soundboard_state", { query });
+}
+
+export async function createSoundboardPage(name: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPages = [
+      ...previewSoundboardPages,
+      { id: `page-${Date.now()}`, name, sortOrder: previewSoundboardPages.length },
+    ];
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("create_soundboard_page", { name });
+}
+
+export async function renameSoundboardPage(pageId: string, name: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPages = previewSoundboardPages.map((page) =>
+      page.id === pageId ? { ...page, name } : page,
+    );
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("rename_soundboard_page", { pageId, name });
+}
+
+export async function deleteSoundboardPage(pageId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    if (previewSoundboardPages.length <= 1) {
+      throw new Error("The last soundboard page cannot be deleted.");
+    }
+    previewSoundboardPages = previewSoundboardPages.filter((page) => page.id !== pageId);
+    previewSoundboardButtons = previewSoundboardButtons.filter((button) => button.pageId !== pageId);
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("delete_soundboard_page", { pageId });
+}
+
+export async function createSoundboardButton(draft: SoundboardButtonDraft): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    const clip = previewEditorClips.find((entry) => entry.id === draft.clipId);
+    previewSoundboardButtons = [
+      ...previewSoundboardButtons,
+      {
+        id: `btn-${Date.now()}`,
+        pageId: draft.pageId ?? previewSoundboardPages[0]?.id ?? "preview-page",
+        name: draft.name ?? clip?.name ?? "Sound",
+        color: draft.color ?? "#0078d4",
+        icon: draft.icon ?? null,
+        clipId: draft.clipId ?? "",
+        hotkey: draft.hotkey ?? null,
+        volume: draft.volume ?? 1,
+        loopEnabled: draft.loopEnabled ?? false,
+        overlapMode: draft.overlapMode ?? null,
+        sortOrder: previewSoundboardButtons.length,
+        clipName: clip?.name ?? null,
+        missing: !clip || clip.missing,
+        hotkeyError: null,
+      },
+    ];
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("create_soundboard_button", { draft });
+}
+
+export async function updateSoundboardButton(
+  buttonId: string,
+  draft: SoundboardButtonDraft,
+): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardButtons = previewSoundboardButtons.map((button) =>
+      button.id === buttonId
+        ? {
+            ...button,
+            ...draft,
+            pageId: draft.pageId ?? button.pageId,
+            name: draft.name ?? button.name,
+            color: draft.color ?? button.color,
+            icon: draft.icon === undefined ? button.icon : draft.icon,
+            clipId: draft.clipId ?? button.clipId,
+            hotkey: draft.hotkey === undefined ? button.hotkey : draft.hotkey,
+            volume: draft.volume ?? button.volume,
+            loopEnabled: draft.loopEnabled ?? button.loopEnabled,
+            overlapMode: draft.overlapMode === undefined ? button.overlapMode : draft.overlapMode,
+          }
+        : button,
+    );
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("update_soundboard_button", { buttonId, draft });
+}
+
+export async function deleteSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardButtons = previewSoundboardButtons.filter((button) => button.id !== buttonId);
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("delete_soundboard_button", { buttonId });
+}
+
+export async function addClipToSoundboard(clipId: string, pageId?: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    const clip = previewEditorClips.find((entry) => entry.id === clipId);
+    return createSoundboardButton({
+      clipId,
+      pageId,
+      name: clip?.name,
+    });
+  }
+  return call<SoundboardState>("add_clip_to_soundboard", { clipId, pageId });
+}
+
+export async function updateSoundboardSettings(
+  settings: SoundboardSettings,
+): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardSettings = settings;
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      masterVolume: settings.masterVolume,
+      overlapMode: settings.overlapMode,
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("update_soundboard_settings", { settings });
+}
+
+export async function playSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    const button = previewSoundboardButtons.find((entry) => entry.id === buttonId);
+    if (!button || button.missing) {
+      throw new Error("This button's audio file is missing.");
+    }
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: [
+        ...previewSoundboardPlayback.voices.filter((voice) => voice.buttonId !== buttonId),
+        {
+          voiceId: Date.now(),
+          buttonId,
+          clipId: button.clipId,
+          status: "playing",
+          looping: button.loopEnabled,
+          volume: button.volume,
+          positionSeconds: 0,
+          durationSeconds: 1,
+          progress: 0,
+        },
+      ],
+      activeVoiceCount: 1,
+    };
+    for (const listener of previewSoundboardPlaybackListeners) {
+      listener(previewSoundboardPlayback);
+    }
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("play_soundboard_button", { buttonId });
+}
+
+export async function stopSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: previewSoundboardPlayback.voices.filter((voice) => voice.buttonId !== buttonId),
+      activeVoiceCount: previewSoundboardPlayback.voices.filter((voice) => voice.buttonId !== buttonId)
+        .length,
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("stop_soundboard_button", { buttonId });
+}
+
+export async function pauseSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: previewSoundboardPlayback.voices.map((voice) =>
+        voice.buttonId === buttonId ? { ...voice, status: "paused" } : voice,
+      ),
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("pause_soundboard_button", { buttonId });
+}
+
+export async function resumeSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: previewSoundboardPlayback.voices.map((voice) =>
+        voice.buttonId === buttonId ? { ...voice, status: "playing" } : voice,
+      ),
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("resume_soundboard_button", { buttonId });
+}
+
+export async function restartSoundboardButton(buttonId: string): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: previewSoundboardPlayback.voices.map((voice) =>
+        voice.buttonId === buttonId ? { ...voice, positionSeconds: 0, progress: 0, status: "playing" } : voice,
+      ),
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("restart_soundboard_button", { buttonId });
+}
+
+export async function setSoundboardButtonLoop(
+  buttonId: string,
+  looping: boolean,
+): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardButtons = previewSoundboardButtons.map((button) =>
+      button.id === buttonId ? { ...button, loopEnabled: looping } : button,
+    );
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("set_soundboard_button_loop", { buttonId, looping });
+}
+
+export async function stopAllSoundboard(): Promise<SoundboardState> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlayback = {
+      ...previewSoundboardPlayback,
+      voices: [],
+      activeVoiceCount: 0,
+    };
+    return emitPreviewSoundboard();
+  }
+  return call<SoundboardState>("stop_all_soundboard");
+}
+
+export async function subscribeSoundboard(
+  onChange: (state: SoundboardState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewSoundboardListeners.add(onChange);
+    return () => {
+      previewSoundboardListeners.delete(onChange);
+    };
+  }
+  return listen<SoundboardState>("audio-studio://soundboard", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeSoundboardPlayback(
+  onChange: (state: SoundboardPlaybackSnapshot) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewSoundboardPlaybackListeners.add(onChange);
+    return () => {
+      previewSoundboardPlaybackListeners.delete(onChange);
+    };
+  }
+  return listen<SoundboardPlaybackSnapshot>("audio-studio://soundboard-playback", (event) => {
+    onChange(event.payload);
+  });
 }
 
 export async function subscribeAudioSwitcher(

@@ -580,6 +580,80 @@ html.dark .toggle.on {
   }
 }
 
+.soundboard-toolbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.soundboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.soundboard-button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.soundboard-button.playing {
+  box-shadow: var(--focus);
+}
+
+.soundboard-button.missing {
+  opacity: 0.82;
+}
+
+.soundboard-trigger {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.soundboard-swatch {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.soundboard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.soundboard-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.soundboard-color {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.soundboard-color.active {
+  border-color: var(--text);
+}
+
 .youtube-device-pills {
   display: flex;
   gap: 6px;

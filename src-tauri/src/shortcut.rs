@@ -16,18 +16,29 @@ use crate::state::{AppState, ShortcutStatus};
 use crate::tray;
 
 /// Typed actions dispatched by the global shortcut registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ShortcutAction {
     AudioSwitcherToggle,
     AudioStudioSaveReplay,
+    SoundboardStopAll,
+    SoundboardButton { button_id: String },
 }
 
 impl ShortcutAction {
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> String {
         match self {
-            Self::AudioSwitcherToggle => "Audio Switcher toggle",
-            Self::AudioStudioSaveReplay => "Audio Studio Save Replay",
+            Self::AudioSwitcherToggle => "Audio Switcher toggle".into(),
+            Self::AudioStudioSaveReplay => "Audio Studio Save Replay".into(),
+            Self::SoundboardStopAll => "Soundboard Stop All".into(),
+            Self::SoundboardButton { button_id } => format!("Soundboard button {button_id}"),
         }
+    }
+
+    fn is_soundboard(&self) -> bool {
+        matches!(
+            self,
+            Self::SoundboardStopAll | Self::SoundboardButton { .. }
+        )
     }
 }
 
@@ -70,18 +81,18 @@ impl ShortcutRegistry {
         let normalized = Self::normalize(shortcut);
         self.by_action.iter().find_map(|(action, registered)| {
             if registered == &normalized {
-                Some(*action)
+                Some(action.clone())
             } else {
                 None
             }
         })
     }
 
-    pub fn conflict_for(&self, action: ShortcutAction, shortcut: &str) -> Option<ShortcutAction> {
+    pub fn conflict_for(&self, action: &ShortcutAction, shortcut: &str) -> Option<ShortcutAction> {
         let normalized = Self::normalize(shortcut);
         self.by_action.iter().find_map(|(existing, registered)| {
-            if *existing != action && registered == &normalized {
-                Some(*existing)
+            if existing != action && registered == &normalized {
+                Some(existing.clone())
             } else {
                 None
             }
@@ -95,7 +106,7 @@ impl ShortcutRegistry {
                 "Shortcut is empty. Record a key combination or disable the shortcut.".into(),
             );
         }
-        if let Some(other) = self.conflict_for(action, &normalized) {
+        if let Some(other) = self.conflict_for(&action, &normalized) {
             return Err(format!(
                 "Shortcut '{normalized}' is already used by {}.",
                 other.label()
@@ -105,8 +116,24 @@ impl ShortcutRegistry {
         Ok(normalized)
     }
 
-    pub fn unregister(&mut self, action: ShortcutAction) -> Option<String> {
-        self.by_action.remove(&action)
+    pub fn unregister(&mut self, action: &ShortcutAction) -> Option<String> {
+        self.by_action.remove(action)
+    }
+
+    pub fn unregister_soundboard(&mut self) -> Vec<String> {
+        let actions: Vec<ShortcutAction> = self
+            .by_action
+            .keys()
+            .filter(|action| action.is_soundboard())
+            .cloned()
+            .collect();
+        let mut removed = Vec::new();
+        for action in actions {
+            if let Some(shortcut) = self.by_action.remove(&action) {
+                removed.push(shortcut);
+            }
+        }
+        removed
     }
 
     pub fn unregister_all(&mut self) {
@@ -116,7 +143,7 @@ impl ShortcutRegistry {
     pub fn registered_shortcuts(&self) -> Vec<(ShortcutAction, String)> {
         self.by_action
             .iter()
-            .map(|(action, shortcut)| (*action, shortcut.clone()))
+            .map(|(action, shortcut)| (action.clone(), shortcut.clone()))
             .collect()
     }
 }
@@ -148,12 +175,73 @@ pub fn apply_audio_studio_from_settings(app: &AppHandle, settings: &AudioStudioS
     );
 }
 
+pub fn apply_soundboard_hotkeys(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+
+    let previous = state.shortcut_registry.lock().unregister_soundboard();
+    for shortcut_text in previous {
+        if let Ok(parsed) = parse_shortcut(&shortcut_text) {
+            if let Err(err) = app.global_shortcut().unregister(parsed) {
+                warn!(error = %err, shortcut = %shortcut_text, "failed to unregister soundboard shortcut");
+            }
+        }
+    }
+
+    let settings = match state.audio_studio.library().soundboard_settings() {
+        Ok(settings) => settings,
+        Err(err) => {
+            warn!(error = %err, "failed to load soundboard settings for hotkeys");
+            return;
+        }
+    };
+    if let Some(hotkey) = settings
+        .stop_all_hotkey
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        match register_action(app, ShortcutAction::SoundboardStopAll, hotkey) {
+            Ok(()) => state.audio_studio.set_stop_all_hotkey_error(None),
+            Err(message) => state.audio_studio.set_stop_all_hotkey_error(Some(message)),
+        }
+    } else {
+        state.audio_studio.set_stop_all_hotkey_error(None);
+    }
+
+    let buttons = match state.audio_studio.library().list_soundboard_buttons(None) {
+        Ok(buttons) => buttons,
+        Err(err) => {
+            warn!(error = %err, "failed to load soundboard buttons for hotkeys");
+            return;
+        }
+    };
+    for button in buttons {
+        state.audio_studio.set_button_hotkey_error(&button.id, None);
+        let Some(hotkey) = button.hotkey.as_deref().filter(|value| !value.is_empty()) else {
+            continue;
+        };
+        match register_action(
+            app,
+            ShortcutAction::SoundboardButton {
+                button_id: button.id.clone(),
+            },
+            hotkey,
+        ) {
+            Ok(()) => {}
+            Err(message) => state
+                .audio_studio
+                .set_button_hotkey_error(&button.id, Some(message)),
+        }
+    }
+}
+
 fn apply_action(app: &AppHandle, action: ShortcutAction, enabled: bool, shortcut_text: &str) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
 
-    if let Some(previous) = state.shortcut_registry.lock().unregister(action) {
+    if let Some(previous) = state.shortcut_registry.lock().unregister(&action) {
         if let Ok(parsed) = parse_shortcut(&previous) {
             if let Err(err) = app.global_shortcut().unregister(parsed) {
                 warn!(error = %err, shortcut = %previous, "failed to unregister previous shortcut");
@@ -162,33 +250,57 @@ fn apply_action(app: &AppHandle, action: ShortcutAction, enabled: bool, shortcut
     }
 
     if !enabled {
-        set_action_status(app, action, false, None);
+        set_action_status(app, &action, false, None);
         info!(action = action.label(), "global shortcut disabled");
         return;
     }
 
     {
         let registry = state.shortcut_registry.lock();
-        if let Some(other) = registry.conflict_for(action, shortcut_text) {
+        if let Some(other) = registry.conflict_for(&action, shortcut_text) {
             let message = format!(
                 "Shortcut '{}' is already used by {}.",
                 ShortcutRegistry::normalize(shortcut_text),
                 other.label()
             );
             drop(registry);
-            set_action_status(app, action, false, Some(message));
+            set_action_status(app, &action, false, Some(message));
             return;
         }
     }
 
-    let parsed = match parse_shortcut(shortcut_text) {
-        Ok(shortcut) => shortcut,
-        Err(message) => {
-            set_action_status(app, action, false, Some(message));
-            return;
+    match register_action(app, action.clone(), shortcut_text) {
+        Ok(()) => {
+            set_action_status(app, &action, true, None);
+            info!(
+                action = action.label(),
+                shortcut = %shortcut_text,
+                "registered global shortcut"
+            );
         }
-    };
+        Err(message) => set_action_status(app, &action, false, Some(message)),
+    }
+}
 
+fn register_action(
+    app: &AppHandle,
+    action: ShortcutAction,
+    shortcut_text: &str,
+) -> Result<(), String> {
+    let Some(state) = app.try_state::<AppState>() else {
+        return Err("Application state is not ready.".into());
+    };
+    {
+        let registry = state.shortcut_registry.lock();
+        if let Some(other) = registry.conflict_for(&action, shortcut_text) {
+            return Err(format!(
+                "Shortcut '{}' is already used by {}.",
+                ShortcutRegistry::normalize(shortcut_text),
+                other.label()
+            ));
+        }
+    }
+    let parsed = parse_shortcut(shortcut_text)?;
     match app.global_shortcut().register(parsed) {
         Ok(()) => {
             if let Err(message) = state
@@ -197,28 +309,19 @@ fn apply_action(app: &AppHandle, action: ShortcutAction, enabled: bool, shortcut
                 .register(action, shortcut_text)
             {
                 let _ = app.global_shortcut().unregister(parsed);
-                set_action_status(app, action, false, Some(message));
-                return;
+                return Err(message);
             }
-            set_action_status(app, action, true, None);
-            info!(
-                action = action.label(),
-                shortcut = %shortcut_text,
-                "registered global shortcut"
-            );
+            Ok(())
         }
-        Err(err) => {
-            let message = format!(
-                "Could not register shortcut '{shortcut_text}': {err}. It may already be used by another application."
-            );
-            set_action_status(app, action, false, Some(message));
-        }
+        Err(err) => Err(format!(
+            "Could not register shortcut '{shortcut_text}': {err}. It may already be used by another application."
+        )),
     }
 }
 
 fn set_action_status(
     app: &AppHandle,
-    action: ShortcutAction,
+    action: &ShortcutAction,
     registered: bool,
     error: Option<String>,
 ) {
@@ -237,6 +340,12 @@ fn set_action_status(
         }
         ShortcutAction::AudioStudioSaveReplay => {
             state.audio_studio.set_shortcut_status(registered, error);
+        }
+        ShortcutAction::SoundboardStopAll => {
+            state.audio_studio.set_stop_all_hotkey_error(error);
+        }
+        ShortcutAction::SoundboardButton { button_id } => {
+            state.audio_studio.set_button_hotkey_error(button_id, error);
         }
     }
 }
@@ -265,6 +374,10 @@ pub fn handle_shortcut(app: &AppHandle, shortcut: &Shortcut, state: ShortcutStat
     match action {
         Some(ShortcutAction::AudioSwitcherToggle) => handle_audio_switcher(app, &app_state),
         Some(ShortcutAction::AudioStudioSaveReplay) => handle_audio_studio_save(app, &app_state),
+        Some(ShortcutAction::SoundboardStopAll) => handle_soundboard_stop_all(app, &app_state),
+        Some(ShortcutAction::SoundboardButton { button_id }) => {
+            handle_soundboard_button(app, &app_state, &button_id)
+        }
         None => {
             // Preserve the original single-shortcut behavior if the registry
             // has not been populated yet but the switcher hotkey still fired.
@@ -312,6 +425,32 @@ fn handle_audio_studio_save(app: &AppHandle, app_state: &AppState) {
                 let _ = app.emit("audio-studio://changed", snapshot);
             }
             show_main_window(app);
+        }
+    }
+}
+
+fn handle_soundboard_stop_all(app: &AppHandle, app_state: &AppState) {
+    match app_state.audio_studio.stop_all_soundboard() {
+        Ok(state) => {
+            let _ = app.emit("audio-studio://soundboard", state);
+        }
+        Err(err) => {
+            warn!(error = %err, "soundboard Stop All hotkey failed");
+        }
+    }
+}
+
+fn handle_soundboard_button(app: &AppHandle, app_state: &AppState, button_id: &str) {
+    match app_state.audio_studio.play_soundboard_button(button_id) {
+        Ok(state) => {
+            let _ = app.emit("audio-studio://soundboard", state);
+        }
+        Err(err) => {
+            warn!(error = %err, button_id, "soundboard button hotkey failed");
+            if let Ok(mut snapshot) = app_state.audio_studio.soundboard_state(None) {
+                snapshot.last_error = Some(err.to_string());
+                let _ = app.emit("audio-studio://soundboard", snapshot);
+            }
         }
     }
 }
@@ -414,7 +553,7 @@ mod tests {
         registry
             .register(ShortcutAction::AudioSwitcherToggle, "Ctrl+Alt+A")
             .unwrap();
-        registry.unregister(ShortcutAction::AudioSwitcherToggle);
+        registry.unregister(&ShortcutAction::AudioSwitcherToggle);
         registry
             .register(ShortcutAction::AudioStudioSaveReplay, "Ctrl+Alt+A")
             .unwrap();
@@ -451,6 +590,71 @@ mod tests {
         assert_eq!(
             registry.action_for("Ctrl+Shift+S"),
             Some(ShortcutAction::AudioSwitcherToggle)
+        );
+    }
+
+    #[test]
+    fn soundboard_hotkeys_conflict_with_switcher_replay_and_other_buttons() {
+        let mut registry = ShortcutRegistry::new();
+        registry
+            .register(ShortcutAction::AudioSwitcherToggle, "Ctrl+Alt+A")
+            .unwrap();
+        registry
+            .register(ShortcutAction::AudioStudioSaveReplay, "Ctrl+Alt+R")
+            .unwrap();
+        registry
+            .register(
+                ShortcutAction::SoundboardButton {
+                    button_id: "btn-1".into(),
+                },
+                "Ctrl+Alt+1",
+            )
+            .unwrap();
+
+        let switcher = registry
+            .register(ShortcutAction::SoundboardStopAll, "Ctrl+Alt+A")
+            .unwrap_err();
+        assert!(switcher.contains("Audio Switcher toggle"));
+
+        let replay = registry
+            .register(
+                ShortcutAction::SoundboardButton {
+                    button_id: "btn-2".into(),
+                },
+                "ctrl+alt+r",
+            )
+            .unwrap_err();
+        assert!(replay.contains("Save Replay"));
+
+        let other_button = registry
+            .register(
+                ShortcutAction::SoundboardButton {
+                    button_id: "btn-2".into(),
+                },
+                "Ctrl+Alt+1",
+            )
+            .unwrap_err();
+        assert!(other_button.contains("Soundboard button btn-1"));
+
+        registry
+            .register(ShortcutAction::SoundboardStopAll, "Ctrl+Alt+0")
+            .unwrap();
+        registry.unregister(&ShortcutAction::SoundboardButton {
+            button_id: "btn-1".into(),
+        });
+        registry
+            .register(
+                ShortcutAction::SoundboardButton {
+                    button_id: "btn-2".into(),
+                },
+                "Ctrl+Alt+1",
+            )
+            .unwrap();
+        assert_eq!(
+            registry.action_for("Ctrl+Alt+1"),
+            Some(ShortcutAction::SoundboardButton {
+                button_id: "btn-2".into()
+            })
         );
     }
 }
