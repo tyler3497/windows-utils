@@ -6,12 +6,19 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager};
 use tracing::warn;
 
+use crate::compact;
 use crate::state::AppState;
 
 const TRAY_ID: &str = "windows-utils-tray";
 const MENU_SWITCH: &str = "switch-audio";
 const MENU_DEVICE_A: &str = "select-device-a";
 const MENU_DEVICE_B: &str = "select-device-b";
+const MENU_SAVE_REPLAY: &str = "save-replay";
+const MENU_TOGGLE_CAPTURE: &str = "toggle-capture";
+const MENU_TOGGLE_MIXER: &str = "toggle-mixer";
+const MENU_TOGGLE_VIRTUAL_MIC: &str = "toggle-virtual-mic";
+const MENU_STOP_ALL: &str = "stop-all-soundboard";
+const MENU_COMPACT: &str = "compact-soundboard";
 const MENU_OPEN: &str = "open-app";
 const MENU_EXIT: &str = "exit-app";
 
@@ -31,6 +38,12 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             MENU_SWITCH => toggle_from_tray(app),
             MENU_DEVICE_A => select_slot(app, Slot::A),
             MENU_DEVICE_B => select_slot(app, Slot::B),
+            MENU_SAVE_REPLAY => save_replay_from_tray(app),
+            MENU_TOGGLE_CAPTURE => toggle_capture_from_tray(app),
+            MENU_TOGGLE_MIXER => toggle_mixer_from_tray(app),
+            MENU_TOGGLE_VIRTUAL_MIC => toggle_virtual_mic_from_tray(app),
+            MENU_STOP_ALL => stop_all_from_tray(app),
+            MENU_COMPACT => toggle_compact_from_tray(app),
             MENU_OPEN => show_main_window(app),
             MENU_EXIT => app.exit(0),
             _ => {}
@@ -159,14 +172,209 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             .is_some(),
         None::<&str>,
     )?;
+    let studio = app.try_state::<AppState>();
+    let capture_running = studio
+        .as_ref()
+        .and_then(|state| state.audio_studio.snapshot().ok())
+        .map(|snapshot| {
+            snapshot.capture_status == "capturing" || snapshot.capture_status == "paused"
+        })
+        .unwrap_or(false);
+    let mixer_running = studio
+        .as_ref()
+        .and_then(|state| state.audio_studio.mixer_state().ok())
+        .map(|mixer| mixer.status == "running")
+        .unwrap_or(false);
+    let virtual_mic_enabled = studio
+        .as_ref()
+        .and_then(|state| state.audio_studio.library().virtual_mic_settings().ok())
+        .map(|settings| settings.enabled)
+        .unwrap_or(false);
+    let compact_open = compact::compact_is_open(app);
+
+    let save_replay = MenuItem::with_id(
+        app,
+        MENU_SAVE_REPLAY,
+        "Save Instant Replay",
+        true,
+        None::<&str>,
+    )?;
+    let toggle_capture = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_CAPTURE,
+        if capture_running {
+            "Stop Replay capture"
+        } else {
+            "Start Replay capture"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let toggle_mixer = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_MIXER,
+        if mixer_running {
+            "Stop Mixer"
+        } else {
+            "Start Mixer"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let toggle_virtual_mic = MenuItem::with_id(
+        app,
+        MENU_TOGGLE_VIRTUAL_MIC,
+        if virtual_mic_enabled {
+            "Disable Virtual Mic"
+        } else {
+            "Enable Virtual Mic"
+        },
+        true,
+        None::<&str>,
+    )?;
+    let stop_all = MenuItem::with_id(
+        app,
+        MENU_STOP_ALL,
+        "Stop All soundboard",
+        true,
+        None::<&str>,
+    )?;
+    let compact_item = MenuItem::with_id(
+        app,
+        MENU_COMPACT,
+        if compact_open {
+            "Close Compact Soundboard"
+        } else {
+            "Open Compact Soundboard"
+        },
+        true,
+        None::<&str>,
+    )?;
     let open = MenuItem::with_id(app, MENU_OPEN, "Open application", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, MENU_EXIT, "Exit application", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
+    let studio_separator = PredefinedMenuItem::separator(app)?;
 
     Menu::with_items(
         app,
-        &[&switch, &device_a, &device_b, &separator, &open, &exit],
+        &[
+            &switch,
+            &device_a,
+            &device_b,
+            &separator,
+            &save_replay,
+            &toggle_capture,
+            &toggle_mixer,
+            &toggle_virtual_mic,
+            &stop_all,
+            &compact_item,
+            &studio_separator,
+            &open,
+            &exit,
+        ],
     )
+}
+
+fn save_replay_from_tray(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    match state.audio_studio.save_replay() {
+        Ok(snapshot) => {
+            let _ = app.emit("audio-studio://changed", snapshot.clone());
+            let _ = app.emit("audio-studio://saved", snapshot);
+        }
+        Err(err) => warn!(error = %err, "tray Save Instant Replay failed"),
+    }
+    refresh_tray(app);
+}
+
+fn toggle_capture_from_tray(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let status = state
+        .audio_studio
+        .snapshot()
+        .map(|snapshot| snapshot.capture_status)
+        .unwrap_or_else(|_| "idle".into());
+    let result = if status == "capturing" || status == "paused" {
+        state.audio_studio.stop()
+    } else {
+        state.audio_studio.start()
+    };
+    match result {
+        Ok(snapshot) => {
+            let _ = app.emit("audio-studio://changed", snapshot);
+        }
+        Err(err) => warn!(error = %err, "tray capture toggle failed"),
+    }
+    refresh_tray(app);
+}
+
+fn toggle_mixer_from_tray(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let running = state
+        .audio_studio
+        .mixer_state()
+        .map(|mixer| mixer.status == "running")
+        .unwrap_or(false);
+    let result = if running {
+        state.audio_studio.stop_mixer()
+    } else {
+        state.audio_studio.start_mixer()
+    };
+    match result {
+        Ok(mixer) => {
+            let _ = app.emit("audio-studio://mixer", mixer);
+        }
+        Err(err) => warn!(error = %err, "tray mixer toggle failed"),
+    }
+    refresh_tray(app);
+}
+
+fn toggle_virtual_mic_from_tray(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let mut settings = match state.audio_studio.library().virtual_mic_settings() {
+        Ok(settings) => settings,
+        Err(err) => {
+            warn!(error = %err, "tray could not read virtual mic settings");
+            return;
+        }
+    };
+    settings.enabled = !settings.enabled;
+    match state.audio_studio.update_virtual_mic_settings(settings) {
+        Ok(virtual_mic) => {
+            let _ = app.emit("audio-studio://virtual-mic", virtual_mic);
+        }
+        Err(err) => warn!(error = %err, "tray virtual mic toggle failed"),
+    }
+    refresh_tray(app);
+}
+
+fn stop_all_from_tray(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    match state.audio_studio.stop_all_soundboard() {
+        Ok(board) => {
+            let _ = app.emit("audio-studio://soundboard", board);
+        }
+        Err(err) => warn!(error = %err, "tray Stop All failed"),
+    }
+}
+
+fn toggle_compact_from_tray(app: &AppHandle) {
+    if compact::compact_is_open(app) {
+        compact::close_compact_soundboard(app);
+    } else if let Err(err) = compact::open_compact_soundboard(app) {
+        warn!(error = %err, "tray could not open compact soundboard");
+    }
+    refresh_tray(app);
 }
 
 fn slot_label(prefix: &str, slot: Option<&audio_switcher::DeviceSlot>) -> String {

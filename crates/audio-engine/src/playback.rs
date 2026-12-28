@@ -382,6 +382,16 @@ impl PlaybackEngine {
         self.playhead.clone()
     }
 
+    pub fn recover_output(&self) -> EngineResult<()> {
+        if *self.playhead.status.lock() != PlaybackStatus::Playing {
+            return Ok(());
+        }
+        if self.active.lock().is_some() {
+            return Ok(());
+        }
+        self.start_stream()
+    }
+
     pub fn shutdown(&self) {
         self.stop_stream();
         self.watcher_stop.store(true, Ordering::Release);

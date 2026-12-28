@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 
@@ -17,7 +18,10 @@ use tracing::{info, warn};
 use windows_utils_core::{EventBus, HubEvent};
 
 use crate::decode::decode_file;
-use crate::edit::{render_recipe, rendered_duration_seconds, split_recipes, EditRecipe};
+use crate::edit::{
+    peak_normalize_gain, render_recipe_cancellable, rendered_duration_seconds, split_recipes,
+    EditRecipe,
+};
 use crate::encode::{write_ogg, write_wav};
 use crate::library::{
     clip_from_wav, index_existing_originals, new_clip_id, now_rfc3339, ClipLibrary, ClipRecord,
@@ -110,8 +114,9 @@ pub struct AudioStudioController {
     last_saved_clip_id: Mutex<Option<String>>,
     open_editor_clip_id: Mutex<Option<String>>,
     selected_clip_id: Mutex<Option<String>>,
-    peak_cache: Mutex<HashMap<String, WaveformPeaks>>,
+    peak_cache: Mutex<PeakLru>,
     pub(crate) pcm_cache: crate::board::SharedPcmCache,
+    render_generation: AtomicU64,
     shortcut_registered: Mutex<bool>,
     shortcut_error: Mutex<Option<String>>,
     pub(crate) stop_all_hotkey_error: Mutex<Option<String>>,
@@ -203,8 +208,9 @@ impl AudioStudioController {
             last_saved_clip_id: Mutex::new(None),
             open_editor_clip_id: Mutex::new(None),
             selected_clip_id: Mutex::new(None),
-            peak_cache: Mutex::new(HashMap::new()),
+            peak_cache: Mutex::new(PeakLru::default()),
             pcm_cache: Mutex::new(crate::board::PcmCache::default()),
+            render_generation: AtomicU64::new(0),
             shortcut_registered: Mutex::new(false),
             shortcut_error: Mutex::new(None),
             stop_all_hotkey_error: Mutex::new(None),
@@ -534,6 +540,7 @@ impl AudioStudioController {
             updated_at: now,
             edit_recipe: EditRecipe::default(),
             missing: false,
+            rendered_duration_seconds: rendered_duration_seconds(&decoded.samples),
         };
         self.library.insert(&clip)?;
         *self.selected_clip_id.lock() = Some(clip.id.clone());
@@ -578,13 +585,42 @@ impl AudioStudioController {
         clip.edit_recipe = recipe.sanitized(clip.duration_seconds);
         clip.updated_at = now_rfc3339();
         self.library.update(&clip)?;
-        self.peak_cache.lock().remove(id);
+        self.invalidate_clip_peaks(id);
         self.invalidate_clip_pcm(id);
-        let rendered = self.render_clip(&clip)?;
-        let position = self.playback.snapshot().position_seconds;
-        self.playback.load(rendered)?;
-        let _ = self.playback.seek(position);
+        let generation = self.render_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        match self.render_clip_cancellable(&clip, generation) {
+            Ok(rendered) => {
+                if self.render_generation.load(Ordering::Acquire) != generation {
+                    *self.last_notice.lock() = Some("Preview render cancelled.".into());
+                    return self.editor_state(None, None);
+                }
+                let position = self.playback.snapshot().position_seconds;
+                self.playback.load(rendered)?;
+                let _ = self.playback.seek(position);
+            }
+            Err(err) if err.to_string().contains("cancelled") => {
+                *self.last_notice.lock() = Some("Preview render cancelled.".into());
+            }
+            Err(err) => return Err(err),
+        }
         self.editor_state(None, None)
+    }
+
+    pub fn cancel_clip_render(&self) {
+        self.render_generation.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub fn normalize_clip_gain(&self, id: &str) -> StudioResult<ClipEditorState> {
+        let clip = self.library.get(id)?;
+        if clip.missing {
+            return Err(StudioError::Message(
+                "The original audio file is missing, so gain cannot be normalized.".into(),
+            ));
+        }
+        let decoded = decode_file(Path::new(&clip.original_path))?;
+        let mut recipe = clip.edit_recipe.clone();
+        recipe.gain = peak_normalize_gain(&decoded.samples, &recipe);
+        self.update_recipe(id, recipe)
     }
 
     pub fn save_clip(&self, id: &str) -> StudioResult<ClipEditorState> {
@@ -668,7 +704,7 @@ impl AudioStudioController {
         {
             let _ = fs::remove_file(&clip.original_path);
         }
-        self.peak_cache.lock().remove(id);
+        self.invalidate_clip_peaks(id);
         self.invalidate_clip_pcm(id);
         if self.selected_clip_id.lock().as_deref() == Some(id) {
             *self.selected_clip_id.lock() = None;
@@ -686,6 +722,12 @@ impl AudioStudioController {
     ) -> StudioResult<PathBuf> {
         let clip = self.library.get(id)?;
         let rendered = self.render_clip(&clip)?;
+        let settings = self.load_settings()?;
+        let format = if format.trim().is_empty() {
+            settings.default_export_format.as_str()
+        } else {
+            format
+        };
         let extension = if format.eq_ignore_ascii_case("ogg") {
             "ogg"
         } else {
@@ -778,6 +820,7 @@ impl AudioStudioController {
 
     pub fn shutdown(&self) {
         self.stop_virtual_mic_device_monitor();
+        self.cancel_clip_render();
         self.virtual_mic.shutdown();
         self.mixer.shutdown();
         let _ = self.soundboard.set_direct_output_enabled(true);
@@ -815,27 +858,50 @@ impl AudioStudioController {
     }
 
     pub(crate) fn render_clip(&self, clip: &ClipRecord) -> StudioResult<Vec<f32>> {
+        let generation = self.render_generation.load(Ordering::Acquire);
+        self.render_clip_cancellable(clip, generation)
+    }
+
+    fn render_clip_cancellable(
+        &self,
+        clip: &ClipRecord,
+        generation: u64,
+    ) -> StudioResult<Vec<f32>> {
         if clip.missing {
             return Err(StudioError::Message(
                 "The original audio file is missing.".into(),
             ));
         }
         let decoded = decode_file(Path::new(&clip.original_path))?;
-        Ok(render_recipe(&decoded.samples, &clip.edit_recipe))
+        let cancelled = || self.render_generation.load(Ordering::Acquire) != generation;
+        render_recipe_cancellable(&decoded.samples, &clip.edit_recipe, &cancelled)
+            .map_err(|_| StudioError::Message("Clip render cancelled.".into()))
+    }
+
+    fn invalidate_clip_peaks(&self, clip_id: &str) {
+        self.peak_cache.lock().remove(clip_id);
+        let cache_path = self.paths.clips.join(format!("{clip_id}.peaks.json"));
+        let _ = fs::remove_file(cache_path);
     }
 
     fn cached_peaks(&self, clip: &ClipRecord) -> StudioResult<WaveformPeaks> {
-        if let Some(cached) = self.peak_cache.lock().get(&clip.id).cloned() {
+        if let Some(cached) = self.peak_cache.lock().get(&clip.id) {
             return Ok(cached);
         }
         let cache_path = self.paths.clips.join(format!("{}.peaks.json", clip.id));
+        let stamp_path = self.paths.clips.join(format!("{}.peaks.stamp", clip.id));
         if cache_path.exists() {
-            if let Ok(bytes) = fs::read(&cache_path) {
-                if let Ok(peaks) = serde_json::from_slice::<WaveformPeaks>(&bytes) {
-                    self.peak_cache
-                        .lock()
-                        .insert(clip.id.clone(), peaks.clone());
-                    return Ok(peaks);
+            let stamp_ok = fs::read_to_string(&stamp_path)
+                .ok()
+                .is_some_and(|stamp| stamp == clip.updated_at);
+            if stamp_ok {
+                if let Ok(bytes) = fs::read(&cache_path) {
+                    if let Ok(peaks) = serde_json::from_slice::<WaveformPeaks>(&bytes) {
+                        self.peak_cache
+                            .lock()
+                            .insert(clip.id.clone(), peaks.clone());
+                        return Ok(peaks);
+                    }
                 }
             }
         }
@@ -843,11 +909,72 @@ impl AudioStudioController {
         let peaks = compute_peaks(&rendered);
         if let Ok(json) = serde_json::to_vec(&peaks) {
             let _ = fs::write(&cache_path, json);
+            let _ = fs::write(&stamp_path, &clip.updated_at);
         }
         self.peak_cache
             .lock()
             .insert(clip.id.clone(), peaks.clone());
         Ok(peaks)
+    }
+
+    pub fn handle_device_change(&self) {
+        if let Err(err) = self.soundboard.recover_output() {
+            warn!(error = %err, "soundboard output recovery failed");
+        }
+        if self.mixer.snapshot().status == "deviceDisconnected" {
+            if let Err(err) = self.mixer.restart() {
+                warn!(error = %err, "mixer recovery after device change failed");
+            }
+        }
+        self.handle_virtual_mic_device_change();
+        if matches!(
+            self.engine.status(),
+            CaptureStatus::Error | CaptureStatus::Recovering
+        ) {
+            let _ = self.engine.start();
+        }
+        if let Err(err) = self.playback.recover_output() {
+            warn!(error = %err, "preview playback recovery failed");
+        }
+    }
+}
+
+const PEAK_CACHE_MAX: usize = 32;
+
+#[derive(Default)]
+struct PeakLru {
+    entries: HashMap<String, WaveformPeaks>,
+    order: VecDeque<String>,
+}
+
+impl PeakLru {
+    fn get(&mut self, clip_id: &str) -> Option<WaveformPeaks> {
+        let peaks = self.entries.get(clip_id).cloned();
+        if peaks.is_some() {
+            self.order.retain(|id| id != clip_id);
+            self.order.push_back(clip_id.to_string());
+        }
+        peaks
+    }
+
+    fn insert(&mut self, clip_id: String, peaks: WaveformPeaks) {
+        if self.entries.contains_key(&clip_id) {
+            self.order.retain(|id| id != &clip_id);
+        }
+        self.entries.insert(clip_id.clone(), peaks);
+        self.order.push_back(clip_id);
+        while self.entries.len() > PEAK_CACHE_MAX {
+            if let Some(oldest) = self.order.pop_front() {
+                self.entries.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn remove(&mut self, clip_id: &str) {
+        self.entries.remove(clip_id);
+        self.order.retain(|id| id != clip_id);
     }
 }
 

@@ -17,6 +17,7 @@ use windows_utils_core::{
 use youtube_player::{YoutubePlayerSettings, YoutubePlayerSnapshot};
 use youtube_service::{parse_youtube_url, YoutubeUrl};
 
+use crate::compact;
 use crate::error::{CommandError, CommandResult};
 use crate::shortcut;
 use crate::state::AppState;
@@ -476,17 +477,45 @@ pub fn update_audio_clip_meta(
 }
 
 #[tauri::command]
-pub fn update_audio_clip_recipe(
-    state: State<AppState>,
+pub async fn update_audio_clip_recipe(
+    state: State<'_, AppState>,
     clip_id: String,
     recipe: EditRecipe,
 ) -> CommandResult<ClipEditorState> {
-    Ok(state.audio_studio.update_recipe(&clip_id, recipe)?)
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || studio.update_recipe(&clip_id, recipe))
+        .await
+        .map_err(|err| CommandError::new(err.to_string()))?
+        .map_err(Into::into)
 }
 
 #[tauri::command]
-pub fn save_audio_clip(state: State<AppState>, clip_id: String) -> CommandResult<ClipEditorState> {
-    Ok(state.audio_studio.save_clip(&clip_id)?)
+pub fn cancel_audio_clip_render(state: State<AppState>) {
+    state.audio_studio.cancel_clip_render();
+}
+
+#[tauri::command]
+pub async fn normalize_audio_clip_gain(
+    state: State<'_, AppState>,
+    clip_id: String,
+) -> CommandResult<ClipEditorState> {
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || studio.normalize_clip_gain(&clip_id))
+        .await
+        .map_err(|err| CommandError::new(err.to_string()))?
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn save_audio_clip(
+    state: State<'_, AppState>,
+    clip_id: String,
+) -> CommandResult<ClipEditorState> {
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || studio.save_clip(&clip_id))
+        .await
+        .map_err(|err| CommandError::new(err.to_string()))?
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -516,11 +545,21 @@ pub fn delete_audio_clip(
 }
 
 #[tauri::command]
-pub fn export_audio_clip(
-    state: State<AppState>,
+pub async fn export_audio_clip(
+    state: State<'_, AppState>,
     clip_id: String,
     format: String,
 ) -> CommandResult<String> {
+    let default_format = state
+        .audio_studio
+        .load_settings()
+        .map(|settings| settings.default_export_format)
+        .unwrap_or_else(|_| "wav".into());
+    let format = if format.trim().is_empty() {
+        default_format
+    } else {
+        format
+    };
     let extension = if format.eq_ignore_ascii_case("ogg") {
         "ogg"
     } else {
@@ -531,23 +570,30 @@ pub fn export_audio_clip(
         .set_file_name(format!("clip.{extension}"))
         .set_title("Export clip")
         .save_file();
-    let path = state
-        .audio_studio
-        .export_clip(&clip_id, &format, picked.as_deref())?;
+    let studio = state.audio_studio.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || {
+        studio.export_clip(&clip_id, &format, picked.as_deref())
+    })
+    .await
+    .map_err(|err| CommandError::new(err.to_string()))??;
     Ok(path.display().to_string())
 }
 
 #[tauri::command]
-pub fn get_audio_waveform(
-    state: State<AppState>,
+pub async fn get_audio_waveform(
+    state: State<'_, AppState>,
     clip_id: String,
     start_seconds: f32,
     end_seconds: f32,
     buckets: usize,
 ) -> CommandResult<WaveformView> {
-    Ok(state
-        .audio_studio
-        .waveform(&clip_id, start_seconds, end_seconds, buckets)?)
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        studio.waveform(&clip_id, start_seconds, end_seconds, buckets)
+    })
+    .await
+    .map_err(|err| CommandError::new(err.to_string()))?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -926,6 +972,108 @@ pub fn refresh_audio_virtual_mic_devices(
         &app,
         state.audio_studio.refresh_virtual_mic_devices()?,
     ))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyOverviewItem {
+    pub action: String,
+    pub shortcut: Option<String>,
+    pub enabled: bool,
+    pub conflict: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSettingsOverview {
+    pub settings: AudioStudioSettings,
+    pub storage_folder: String,
+    pub hotkeys: Vec<HotkeyOverviewItem>,
+    pub compact_soundboard_open: bool,
+}
+
+#[tauri::command]
+pub fn get_audio_settings_overview(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioSettingsOverview> {
+    let settings = state.audio_studio.load_settings()?;
+    let board = state.audio_studio.library().soundboard_settings()?;
+    let switcher = state.audio_switcher.load_settings().ok();
+    let mut hotkeys = vec![HotkeyOverviewItem {
+        action: "Audio Switcher toggle".into(),
+        shortcut: switcher.as_ref().map(|value| value.global_shortcut.clone()),
+        enabled: switcher
+            .as_ref()
+            .map(|value| value.shortcut_enabled)
+            .unwrap_or(false),
+        conflict: None,
+    }];
+    hotkeys.push(HotkeyOverviewItem {
+        action: "Save Instant Replay".into(),
+        shortcut: Some(settings.save_replay_hotkey.clone()),
+        enabled: settings.save_replay_hotkey_enabled,
+        conflict: state.audio_studio.snapshot()?.shortcut_error,
+    });
+    hotkeys.push(HotkeyOverviewItem {
+        action: "Soundboard Stop All".into(),
+        shortcut: board.stop_all_hotkey.clone(),
+        enabled: board.stop_all_hotkey.is_some(),
+        conflict: state
+            .audio_studio
+            .soundboard_state(None)
+            .ok()
+            .and_then(|board| board.stop_all_hotkey_error),
+    });
+    if let Ok(buttons) = state.audio_studio.library().list_soundboard_buttons(None) {
+        let errors = state.audio_studio.soundboard_state(None).ok();
+        for button in buttons {
+            let conflict = errors.as_ref().and_then(|board| {
+                board
+                    .buttons
+                    .iter()
+                    .find(|entry| entry.id == button.id)
+                    .and_then(|entry| entry.hotkey_error.clone())
+            });
+            hotkeys.push(HotkeyOverviewItem {
+                action: format!("Soundboard: {}", button.name),
+                shortcut: button.hotkey,
+                enabled: true,
+                conflict,
+            });
+        }
+    }
+    Ok(AudioSettingsOverview {
+        settings,
+        storage_folder: state.audio_studio.paths().root.display().to_string(),
+        hotkeys,
+        compact_soundboard_open: compact::compact_is_open(&app),
+    })
+}
+
+#[tauri::command]
+pub fn open_audio_studio_folder(state: State<AppState>) -> CommandResult<()> {
+    let path = state.audio_studio.paths().root.clone();
+    std::fs::create_dir_all(&path).ok();
+    std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map_err(|err| CommandError::new(format!("could not open storage folder: {err}")))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_compact_soundboard(app: AppHandle) -> CommandResult<()> {
+    compact::open_compact_soundboard(&app).map_err(CommandError::new)?;
+    tray::refresh_tray(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_compact_soundboard(app: AppHandle) -> CommandResult<()> {
+    compact::close_compact_soundboard(&app);
+    tray::refresh_tray(&app);
+    Ok(())
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

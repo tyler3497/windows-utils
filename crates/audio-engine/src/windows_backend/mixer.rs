@@ -62,12 +62,20 @@ pub fn spawn_mixer_monitor(
     thread::Builder::new()
         .name("wasapi-mixer-monitor".into())
         .spawn(move || {
-            if let Err(err) = run_monitor_thread(device_id, shared.clone(), stop) {
-                warn!(error = %err, "mixer monitor render exited");
-                if matches!(err, EngineError::DeviceDisconnected) {
-                    shared.set_status(MixerStatus::DeviceDisconnected);
-                } else {
-                    shared.set_status(MixerStatus::Error);
+            let mut backoff = BACKOFF_START_MS;
+            while !stop.load(Ordering::Acquire) {
+                match run_monitor_thread(device_id.clone(), shared.clone(), stop.clone()) {
+                    Ok(()) => return,
+                    Err(err) => {
+                        warn!(error = %err, backoff_ms = backoff, "mixer monitor interrupted; retrying");
+                        if matches!(err, EngineError::DeviceDisconnected) {
+                            shared.set_status(MixerStatus::DeviceDisconnected);
+                        } else {
+                            shared.set_status(MixerStatus::Error);
+                        }
+                        sleep_interruptible(&stop, backoff);
+                        backoff = (backoff.saturating_mul(2)).min(BACKOFF_MAX_MS);
+                    }
                 }
             }
         })

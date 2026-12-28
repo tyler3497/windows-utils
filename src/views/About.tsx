@@ -24,7 +24,7 @@ export function About({
       <section className="card stack">
         <h2>{diagnostics?.appName ?? "Windows Utils"}</h2>
         <p>
-          Version <strong>{diagnostics?.appVersion ?? "0.1.3"}</strong>
+          Version <strong>{diagnostics?.appVersion ?? "0.2.0"}</strong>
         </p>
         <p className="muted">
           A modular Windows 10/11 utility hub. The Tauri host stays thin; feature work lives in

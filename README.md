@@ -2,7 +2,7 @@
 
 A modern, lightweight, modular Windows 10/11 desktop utility hub built with **Rust**, **Tauri 2**, **React**, **TypeScript**, and **Tailwind CSS**.
 
-The hub ships three isolated modules today: an audio output switcher, a YouTube player that can use a different playback device from the rest of Windows, and Audio Studio Instant Replay. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
+The hub ships three isolated modules today: an audio output switcher, a YouTube player that can use a different playback device from the rest of Windows, and Audio Studio. Navigation, Dashboard cards, and Settings sections are built from the registered module catalog, so a new utility appears automatically once it is registered.
 
 ## Features
 
@@ -11,7 +11,7 @@ The hub ships three isolated modules today: an audio output switcher, a YouTube 
 - Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
 - Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
 - YouTube Player: official IFrame playback with independent per-process output routing
-- Audio Studio: Instant Replay capture, clip editor, soundboard, live mixer, and a virtual microphone that renders the mix into a user-installed virtual audio cable, clip library, non-destructive editor, polyphonic soundboard, and real-time microphone mixer
+- Audio Studio: Instant Replay, Clip Editor with speed/pitch/volume tools, soundboard with an optional compact window, live mixer, virtual microphone, and Audio Settings
 - System tray, minimize-to-tray, start minimized, and launch at Windows startup
 - Signed GitHub Releases updater with stable and preview channels
 - Module isolation: a failed backend module or frontend view does not take down the rest of the hub
@@ -54,6 +54,19 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for workspace boundaries, regis
 - [Node.js](https://nodejs.org/) 20+
 - Microsoft C++ Build Tools with the Desktop development with C++ workload
 - Microsoft Edge WebView2 (already present on current Windows 10/11)
+
+## Audio Studio
+
+Audio Studio keeps Instant Replay, clip editing, soundboard playback, mixing, and virtual microphone routing in one module. None of these paths change the Windows default playback or recording device.
+
+- **Instant Replay** keeps a rolling 5–15 second buffer from system output, one application, or a microphone. Save Replay writes a WAV and registers the clip.
+- **Clip Editor** stores a non-destructive recipe: trim, cut, split, fades, gain, speed, and pitch. Speed is 0.5×–2.0× with **Preserve pitch** (WSOLA time-stretch) or **Varispeed** (pitch follows speed). Pitch covers ±12 semitones plus cents without changing duration. Volume is a dB slider on the existing gain, with peak normalize. Preview, Save, Save as new clip, WAV/OGG export, waveform duration, and soundboard buffers all use the rendered recipe. Original recordings stay untouched.
+- **Soundboard** plays pre-decoded clips from pages and buttons, with hotkeys, overlap modes, and Stop All. An optional always-on-top compact window can be opened from the Soundboard tab or the tray.
+- **Mixer** combines the live microphone and soundboard with meters, mute, and an optional limiter. Local monitoring never changes the Windows default device.
+- **Virtual Microphone** sends the mixer output to a virtual audio cable so other apps can select that cable as their input. Setup notes are below.
+- **Audio Settings** consolidates replay duration, capture source, hotkeys and conflicts, the storage folder, and the default export format.
+
+Time-stretch and pitch-shift use an in-house WSOLA / cubic resampler (MIT). Rubber Band and other GPL stretchers are not used.
 
 ## Audio Studio capture notes
 

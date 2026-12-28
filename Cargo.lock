@@ -278,7 +278,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio-engine"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "parking_lot",
  "serde",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "audio-service"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "parking_lot",
  "serde",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "audio-studio"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "audio-engine",
  "chrono",
@@ -326,7 +326,7 @@ dependencies = [
 
 [[package]]
 name = "audio-switcher"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "audio-service",
  "module-api",
@@ -2342,7 +2342,7 @@ dependencies = [
 
 [[package]]
 name = "module-api"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5755,7 +5755,7 @@ dependencies = [
 
 [[package]]
 name = "windows-utils"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "audio-engine",
  "audio-service",
@@ -5784,7 +5784,7 @@ dependencies = [
 
 [[package]]
 name = "windows-utils-core"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "parking_lot",
@@ -6050,7 +6050,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-player"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "audio-service",
  "module-api",
@@ -6066,7 +6066,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-service"
-version = "0.1.3"
+version = "0.2.0"
 dependencies = [
  "parking_lot",
  "serde",

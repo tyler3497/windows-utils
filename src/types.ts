@@ -191,6 +191,7 @@ export interface AudioStudioSettings {
   saveReplayHotkey: string;
   saveReplayHotkeyEnabled: boolean;
   autoOpenEditorOnSave: boolean;
+  defaultExportFormat: "wav" | "ogg" | string;
 }
 
 export interface AudioStudioDevice {
@@ -230,6 +231,10 @@ export interface EditRecipe {
   gain: number;
   fadeInSeconds: number;
   fadeOutSeconds: number;
+  speed: number;
+  preservePitch: boolean;
+  pitchSemitones: number;
+  pitchCents: number;
 }
 
 export interface ClipRecord {
@@ -248,6 +253,7 @@ export interface ClipRecord {
   updatedAt: string;
   editRecipe: EditRecipe;
   missing: boolean;
+  renderedDurationSeconds: number;
 }
 
 export interface PlaybackSnapshot {
@@ -287,6 +293,10 @@ export const DEFAULT_EDIT_RECIPE: EditRecipe = {
   gain: 1,
   fadeInSeconds: 0,
   fadeOutSeconds: 0,
+  speed: 1,
+  preservePitch: true,
+  pitchSemitones: 0,
+  pitchCents: 0,
 };
 
 export interface AudioStudioState {
@@ -316,7 +326,22 @@ export const DEFAULT_AUDIO_STUDIO_SETTINGS: AudioStudioSettings = {
   saveReplayHotkey: "Ctrl+Alt+R",
   saveReplayHotkeyEnabled: true,
   autoOpenEditorOnSave: false,
+  defaultExportFormat: "wav",
 };
+
+export interface HotkeyOverviewItem {
+  action: string;
+  shortcut: string | null;
+  enabled: boolean;
+  conflict: string | null;
+}
+
+export interface AudioSettingsOverview {
+  settings: AudioStudioSettings;
+  storageFolder: string;
+  hotkeys: HotkeyOverviewItem[];
+  compactSoundboardOpen: boolean;
+}
 
 export type SoundboardOverlapMode = "allowOverlap" | "stopPrevious" | "preventDuplicate";
 

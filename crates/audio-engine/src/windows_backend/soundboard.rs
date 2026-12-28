@@ -37,8 +37,22 @@ pub fn spawn_soundboard_playback(
     thread::Builder::new()
         .name("wasapi-soundboard".into())
         .spawn(move || {
-            if let Err(err) = run_soundboard_thread(mixer, device_id, stop) {
-                warn!(error = %err, "WASAPI soundboard thread exited");
+            let mut backoff = 200u64;
+            while !stop.load(Ordering::Acquire) {
+                match run_soundboard_thread(mixer.clone(), device_id.clone(), stop.clone()) {
+                    Ok(()) => break,
+                    Err(err) => {
+                        warn!(error = %err, backoff_ms = backoff, "soundboard output interrupted; retrying");
+                        let steps = (backoff / 50).max(1);
+                        for _ in 0..steps {
+                            if stop.load(Ordering::Acquire) {
+                                return;
+                            }
+                            thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        backoff = (backoff.saturating_mul(2)).min(4_000);
+                    }
+                }
             }
         })
         .map_err(|err| EngineError::backend(format!("failed to start soundboard thread: {err}")))

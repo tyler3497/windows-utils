@@ -23,6 +23,7 @@ import {
   type AudioMixerMeters,
   type AudioMixerState,
   type AudioVirtualMicState,
+  type AudioSettingsOverview,
   type VirtualMicSettings,
   DEFAULT_VIRTUAL_MIC_SETTINGS,
   EMPTY_VIRTUAL_MIC_METER,
@@ -50,7 +51,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Toggle the default playback device between two outputs with a global shortcut.",
     icon: "speaker",
-    version: "0.1.3",
+    version: "0.2.0",
     capabilities: ["settings", "audioDevices", "globalShortcut"],
     initialized: true,
     error: null,
@@ -61,7 +62,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Play YouTube audio through a dedicated output device without changing the system default.",
     icon: "play",
-    version: "0.1.3",
+    version: "0.2.0",
     capabilities: ["settings", "processAudioRouting", "embeddedPlayback"],
     initialized: true,
     error: null,
@@ -72,7 +73,7 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     description:
       "Capture system, application, or microphone audio and save an instant replay clip.",
     icon: "waveform",
-    version: "0.1.3",
+    version: "0.2.0",
     capabilities: ["settings", "audioDevices", "globalShortcut"],
     initialized: true,
     error: null,
@@ -333,7 +334,7 @@ export async function getHealth(): Promise<HealthStatus> {
   if (!isTauriRuntime()) {
     return {
       ok: true,
-      appVersion: "0.1.3",
+      appVersion: "0.2.0",
       databaseOk: true,
       moduleCount: FALLBACK_MODULES.length,
       failedModules: 0,
@@ -346,7 +347,7 @@ export async function getDiagnostics(): Promise<Diagnostics> {
   if (!isTauriRuntime()) {
     return {
       appName: "Windows Utils",
-      appVersion: "0.1.3",
+      appVersion: "0.2.0",
       databasePath: "(browser preview)",
       databaseOk: true,
       schemaVersion: 2,
@@ -651,8 +652,13 @@ export async function saveAudioStudioReplay(): Promise<AudioStudioState> {
           gain: 1,
           fadeInSeconds: 0,
           fadeOutSeconds: 0,
+          speed: 1,
+          preservePitch: true,
+          pitchSemitones: 0,
+          pitchCents: 0,
         },
         missing: false,
+        renderedDurationSeconds: previewStudioSaved.durationSeconds,
       },
       ...previewEditorClips,
     ];
@@ -1629,6 +1635,60 @@ export async function subscribeSoundboardPlayback(
   });
 }
 
+export async function normalizeAudioClipGain(clipId: string): Promise<ClipEditorState> {
+  if (!isTauriRuntime()) {
+    return previewEditorState();
+  }
+  return call<ClipEditorState>("normalize_audio_clip_gain", { clipId });
+}
+
+export async function cancelAudioClipRender(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await call("cancel_audio_clip_render");
+}
+
+export async function getAudioSettingsOverview(): Promise<AudioSettingsOverview> {
+  if (!isTauriRuntime()) {
+    return {
+      settings: previewStudioSettings(),
+      storageFolder: "(browser preview)",
+      hotkeys: [
+        {
+          action: "Save Instant Replay",
+          shortcut: previewStudioSettings().saveReplayHotkey,
+          enabled: previewStudioSettings().saveReplayHotkeyEnabled,
+          conflict: null,
+        },
+      ],
+      compactSoundboardOpen: false,
+    };
+  }
+  return call<AudioSettingsOverview>("get_audio_settings_overview");
+}
+
+export async function openAudioStudioFolder(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await call("open_audio_studio_folder");
+}
+
+export async function openCompactSoundboard(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await call("open_compact_soundboard");
+}
+
+export async function closeCompactSoundboard(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  await call("close_compact_soundboard");
+}
+
 export async function subscribeAudioSwitcher(
   onChange: (state: AudioSwitcherState) => void,
 ): Promise<UnlistenFn> {
@@ -1777,6 +1837,8 @@ function previewStudioSettings(): AudioStudioSettings {
     autoOpenEditorOnSave:
       (stored.autoOpenEditorOnSave as boolean | undefined) ??
       DEFAULT_AUDIO_STUDIO_SETTINGS.autoOpenEditorOnSave,
+    defaultExportFormat:
+      stored.defaultExportFormat === "ogg" ? "ogg" : DEFAULT_AUDIO_STUDIO_SETTINGS.defaultExportFormat,
   };
 }
 

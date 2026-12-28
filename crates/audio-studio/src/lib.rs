@@ -14,6 +14,7 @@ mod mixer;
 mod paths;
 mod peaks;
 mod settings;
+mod stretch;
 mod virtual_mic;
 mod wav;
 
@@ -21,17 +22,22 @@ pub use board::{
     SoundboardButton, SoundboardButtonDraft, SoundboardPage, SoundboardSettings, SoundboardState,
 };
 pub use decode::{decode_file, DecodedAudio};
-pub use edit::{render_recipe, split_recipes, CutRange, EditRecipe};
+pub use edit::{
+    db_to_gain, gain_to_db, peak_normalize_gain, render_recipe, render_recipe_cancellable,
+    rendered_duration_for_recipe, split_recipes, CutRange, EditRecipe,
+};
 pub use encode::{write_ogg, write_wav};
 pub use engine::{
     AudioStudioController, AudioStudioSnapshot, ClipEditorState, SavedReplay, StudioError,
     StudioResult, WaveformView,
 };
+pub use library::CompactSoundboardWindow;
 pub use library::{ClipLibrary, ClipRecord};
 pub use mixer::AudioMixerState;
 pub use paths::AudioPaths;
 pub use peaks::{compute_peaks, WaveformPeaks};
 pub use settings::AudioStudioSettings;
+pub use stretch::{estimate_frequency_hz, RenderCancelled};
 pub use virtual_mic::AudioVirtualMicState;
 pub use wav::{read_wav_f32, write_wav_f32, write_wav_i16};
 
@@ -134,6 +140,13 @@ impl UtilityModule for AudioStudioModule {
                     kind: SettingKind::Boolean,
                     default: json!(defaults.auto_open_editor_on_save),
                 },
+                SettingField {
+                    key: "defaultExportFormat".into(),
+                    label: "Default export format".into(),
+                    description: "wav or ogg. Used when an export does not name a format.".into(),
+                    kind: SettingKind::String,
+                    default: json!(defaults.default_export_format),
+                },
             ],
         }
     }
@@ -210,7 +223,99 @@ mod tests {
         assert_eq!(stored["bufferDurationSeconds"], json!(10));
         assert_eq!(stored["saveReplayHotkey"], json!("Ctrl+Alt+R"));
         assert_eq!(stored["autoOpenEditorOnSave"], json!(false));
+        assert_eq!(stored["defaultExportFormat"], json!("wav"));
         module.shutdown().unwrap();
+    }
+
+    #[test]
+    fn clip_speed_pitch_persist_and_invalidate_soundboard_cache() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(controller.rolling_buffer(), 1, 0.4);
+        let saved = controller.save_replay().unwrap();
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let page_id = controller.soundboard_state(None).unwrap().pages[0]
+            .id
+            .clone();
+        let board = controller
+            .add_clip_to_soundboard(&clip_id, Some(&page_id))
+            .unwrap();
+        let button_id = board.buttons[0].id.clone();
+        controller.play_soundboard_button(&button_id).unwrap();
+        assert!(controller.pcm_cache_len() >= 1);
+
+        let mut recipe = controller.library().get(&clip_id).unwrap().edit_recipe;
+        recipe.speed = 1.5;
+        recipe.pitch_semitones = 2.0;
+        recipe.gain = 0.5;
+        controller.update_recipe(&clip_id, recipe.clone()).unwrap();
+        assert_eq!(controller.pcm_cache_len(), 0);
+
+        let reloaded = controller.library().get(&clip_id).unwrap();
+        assert!((reloaded.edit_recipe.speed - 1.5).abs() < f32::EPSILON);
+        assert!((reloaded.edit_recipe.pitch_semitones - 2.0).abs() < f32::EPSILON);
+        assert!(
+            (reloaded.rendered_duration_seconds - reloaded.duration_seconds / 1.5).abs() < 0.05
+        );
+
+        controller.play_soundboard_button(&button_id).unwrap();
+        assert!(controller.pcm_cache_len() >= 1);
+        controller.shutdown();
+    }
+
+    #[test]
+    fn missing_clip_files_fail_playback_without_crashing() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(controller.rolling_buffer(), 1, 0.3);
+        let saved = controller.save_replay().unwrap();
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let clip = controller.library().get(&clip_id).unwrap();
+        std::fs::remove_file(&clip.original_path).unwrap();
+        let selected = controller.select_clip(&clip_id).unwrap();
+        assert!(selected.selected.unwrap().missing);
+        let err = controller.save_clip(&clip_id).unwrap_err();
+        assert!(err.to_string().contains("missing"));
+        controller.shutdown();
+    }
+
+    #[test]
+    fn stress_mixer_soundboard_and_repeated_start_stop() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(controller.rolling_buffer(), 1, 0.35);
+        let clip_id = controller
+            .save_replay()
+            .unwrap()
+            .last_saved_clip_id
+            .expect("clip id");
+        let page_id = controller.soundboard_state(None).unwrap().pages[0]
+            .id
+            .clone();
+        let button_id = controller
+            .add_clip_to_soundboard(&clip_id, Some(&page_id))
+            .unwrap()
+            .buttons[0]
+            .id
+            .clone();
+
+        for _ in 0..12 {
+            controller.start_mixer().unwrap();
+            controller.play_soundboard_button(&button_id).unwrap();
+            controller.mixer.pump_mock(480).unwrap();
+            controller.stop_all_soundboard().unwrap();
+            controller.stop_mixer().unwrap();
+        }
+        for _ in 0..20 {
+            controller.play_soundboard_button(&button_id).unwrap();
+            controller.stop_soundboard_button(&button_id).unwrap();
+        }
+        for _ in 0..8 {
+            controller.stop().unwrap();
+            controller.start().unwrap();
+        }
+        controller.handle_device_change();
+        controller.shutdown();
     }
 
     #[test]

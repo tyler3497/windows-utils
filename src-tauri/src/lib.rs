@@ -1,4 +1,5 @@
 mod commands;
+mod compact;
 mod error;
 mod shortcut;
 mod state;
@@ -99,6 +100,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 )?,
             );
             audio_studio.start_virtual_mic_device_monitor();
+            if audio_studio
+                .library()
+                .compact_soundboard_window()
+                .map(|window| window.visible)
+                .unwrap_or(false)
+            {
+                if let Err(err) = compact::open_compact_soundboard(app.handle()) {
+                    warn!(error = %err, "failed to restore compact soundboard window");
+                }
+            }
 
             let settings = match db.load_app_settings() {
                 Ok(settings) => settings,
@@ -162,6 +173,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == compact::COMPACT_LABEL {
+                match event {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                        compact::persist_geometry(window.app_handle());
+                    }
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+                        compact::persist_geometry(window.app_handle());
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
@@ -267,6 +290,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::update_audio_virtual_mic_settings,
             commands::reconnect_audio_virtual_mic,
             commands::refresh_audio_virtual_mic_devices,
+            commands::normalize_audio_clip_gain,
+            commands::cancel_audio_clip_render,
+            commands::get_audio_settings_overview,
+            commands::open_audio_studio_folder,
+            commands::open_compact_soundboard,
+            commands::close_compact_soundboard,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,
@@ -290,6 +319,7 @@ fn shutdown_hub(app: &tauri::AppHandle) {
         if let Err(err) = state.youtube_player.shutdown() {
             warn!(error = %err, "failed to clear YouTube audio routing on exit");
         }
+        compact::persist_geometry(app);
         state.audio_studio.shutdown();
         state.audio.shutdown();
         state.modules.lock().shutdown_all(&state.module_ctx);
@@ -339,6 +369,9 @@ fn spawn_audio_event_forwarder(
                         Err(err) => {
                             warn!(error = %err, "failed to refresh YouTube player after device change");
                         }
+                    }
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.audio_studio.handle_device_change();
                     }
                     tray::refresh_tray(&app);
                 }

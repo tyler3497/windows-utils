@@ -169,6 +169,12 @@ The mixer lives in `crates/audio-engine` and runs on dedicated background thread
 
 The virtual microphone does not install a kernel driver. `VirtualMicEngine` pulls mixed frames from `MixedOutputTap`, holds them in a bounded drift buffer, converts 48 kHz stereo `f32` to the selected cable endpoint mix format, and renders with WASAPI shared mode on a dedicated thread. Known cables (VB-Audio Virtual Cable, Cable A/B, VoiceMeeter, Hi-Fi Cable, and VAC `Line N`) are detected by friendly name or hardware ID. Any render endpoint can also be chosen manually. Status is Not Installed, Installed but Not Connected, Connected & Streaming, Device Disconnected, or Error. Device reconnect uses Core Audio endpoint notifications. Settings persist in `audio-library.db` through an idempotent fourth migration. The path never changes the Windows default playback or recording device, and the rest of Audio Studio keeps working when no cable is present.
 
+## Audio Studio polish (Milestone 6)
+
+Clip speed, pitch, and gain stay in the non-destructive `EditRecipe` JSON stored with each library row. Old recipes deserialize with defaults (`speed = 1`, preserve pitch on, zero pitch offset). Rendering applies trim/cut, then speed (WSOLA when pitch is preserved, cubic varispeed otherwise), then duration-preserving pitch shift, then the existing gain and fades. Preview, save, export, waveform peaks, and soundboard PCM caches all share that renderer. Soundboard decoded buffers use an LRU/size cap and drop when a clip's `updated_at` stamp changes. Offline renders run off the UI thread and cancel when a newer recipe arrives.
+
+A compact always-on-top soundboard window remembers geometry in `audio-library.db`. Tray items cover Save Instant Replay, capture start/stop, mixer start/stop, virtual mic toggle, Stop All, and the compact window, while keeping the existing Audio Switcher entries. Device-change events retry soundboard, preview, mixer monitor, capture, and virtual mic endpoints without changing Windows defaults.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:

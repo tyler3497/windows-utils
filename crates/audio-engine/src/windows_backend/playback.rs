@@ -31,8 +31,22 @@ pub fn spawn_playback(
     thread::Builder::new()
         .name("wasapi-playback".into())
         .spawn(move || {
-            if let Err(err) = run_playback_thread(playhead, stop) {
-                warn!(error = %err, "WASAPI playback thread exited");
+            let mut backoff = 200u64;
+            while !stop.load(Ordering::Acquire) {
+                match run_playback_thread(playhead.clone(), stop.clone()) {
+                    Ok(()) => break,
+                    Err(err) => {
+                        warn!(error = %err, backoff_ms = backoff, "preview playback interrupted; retrying");
+                        let steps = (backoff / 50).max(1);
+                        for _ in 0..steps {
+                            if stop.load(Ordering::Acquire) {
+                                return;
+                            }
+                            thread::sleep(std::time::Duration::from_millis(50));
+                        }
+                        backoff = (backoff.saturating_mul(2)).min(4_000);
+                    }
+                }
             }
         })
         .map_err(|err| EngineError::backend(format!("failed to start playback thread: {err}")))

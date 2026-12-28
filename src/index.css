@@ -636,6 +636,18 @@ html.dark .toggle.on {
   gap: 6px;
 }
 
+.compact-soundboard {
+  padding: 12px;
+}
+
+.compact-grid {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+
+.compact-button {
+  min-height: 84px;
+}
+
 .soundboard-colors {
   display: flex;
   flex-wrap: wrap;
