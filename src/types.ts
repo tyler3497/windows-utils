@@ -317,3 +317,97 @@ export const DEFAULT_AUDIO_STUDIO_SETTINGS: AudioStudioSettings = {
   saveReplayHotkeyEnabled: true,
   autoOpenEditorOnSave: false,
 };
+
+export type SoundboardOverlapMode = "allowOverlap" | "stopPrevious" | "preventDuplicate";
+
+export interface SoundboardPage {
+  id: string;
+  name: string;
+  sortOrder: number;
+}
+
+export interface SoundboardButton {
+  id: string;
+  pageId: string;
+  name: string;
+  color: string;
+  icon: string | null;
+  clipId: string;
+  hotkey: string | null;
+  volume: number;
+  loopEnabled: boolean;
+  overlapMode: SoundboardOverlapMode | string | null;
+  sortOrder: number;
+  clipName: string | null;
+  missing: boolean;
+  hotkeyError: string | null;
+}
+
+export interface SoundboardSettings {
+  masterVolume: number;
+  overlapMode: SoundboardOverlapMode | string;
+  outputDeviceId: string | null;
+  stopAllHotkey: string | null;
+}
+
+export interface SoundboardVoiceSnapshot {
+  voiceId: number;
+  buttonId: string;
+  clipId: string;
+  status: string;
+  looping: boolean;
+  volume: number;
+  positionSeconds: number;
+  durationSeconds: number;
+  progress: number;
+}
+
+export interface SoundboardPlaybackSnapshot {
+  voices: SoundboardVoiceSnapshot[];
+  masterVolume: number;
+  overlapMode: string;
+  activeVoiceCount: number;
+}
+
+export interface SoundboardButtonDraft {
+  pageId?: string;
+  name?: string;
+  color?: string;
+  icon?: string | null;
+  clipId?: string;
+  hotkey?: string | null;
+  volume?: number;
+  loopEnabled?: boolean;
+  overlapMode?: string | null;
+  sortOrder?: number;
+}
+
+export interface SoundboardState {
+  pages: SoundboardPage[];
+  buttons: SoundboardButton[];
+  settings: SoundboardSettings;
+  playback: SoundboardPlaybackSnapshot;
+  clips: ClipRecord[];
+  renderDevices: AudioStudioDevice[];
+  lastError: string | null;
+  lastNotice: string | null;
+  stopAllHotkeyError: string | null;
+}
+
+export const DEFAULT_SOUNDBOARD_SETTINGS: SoundboardSettings = {
+  masterVolume: 1,
+  overlapMode: "allowOverlap",
+  outputDeviceId: null,
+  stopAllHotkey: null,
+};
+
+export const SOUNDBOARD_COLORS = [
+  "#0078d4",
+  "#0f7b0f",
+  "#c42b1c",
+  "#ca5010",
+  "#8764b8",
+  "#038387",
+  "#4f6bed",
+  "#881798",
+];

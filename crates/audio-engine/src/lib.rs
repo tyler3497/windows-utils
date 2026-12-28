@@ -12,6 +12,7 @@ mod mock;
 mod playback;
 mod ring;
 mod sessions;
+mod soundboard;
 mod types;
 
 #[cfg(windows)]
@@ -33,6 +34,11 @@ pub use ring::{
     MAX_DURATION_SECS, MIN_DURATION_SECS,
 };
 pub use sessions::SessionCatalog;
+pub use soundboard::{
+    render_soundboard_frames, soft_clip, CachedClipPcm, OverlapMode, PlayVoiceRequest, SharedMixer,
+    SoundboardEngine, SoundboardPlaybackSnapshot, SoundboardVoiceSnapshot, VoiceMixer,
+    GAIN_RAMP_FRAMES, MAX_VOICES,
+};
 pub use types::{AudioApp, CaptureDevice, CaptureSource, DeviceChange, DeviceFlow};
 
 #[cfg(windows)]

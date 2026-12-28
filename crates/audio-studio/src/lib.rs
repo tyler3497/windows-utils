@@ -2,7 +2,9 @@
 //!
 //! Instant Replay keeps a rolling WASAPI capture buffer and writes WAV clips
 //! on demand. Milestone 2 adds a clip library, non-destructive editor, and preview.
+//! Milestone 3 adds a polyphonic soundboard with pages, buttons, and hotkeys.
 
+mod board;
 mod decode;
 mod edit;
 mod encode;
@@ -13,6 +15,9 @@ mod peaks;
 mod settings;
 mod wav;
 
+pub use board::{
+    SoundboardButton, SoundboardButtonDraft, SoundboardPage, SoundboardSettings, SoundboardState,
+};
 pub use decode::{decode_file, DecodedAudio};
 pub use edit::{render_recipe, split_recipes, CutRange, EditRecipe};
 pub use encode::{write_ogg, write_wav};
@@ -67,7 +72,7 @@ impl UtilityModule for AudioStudioModule {
     }
 
     fn description(&self) -> &'static str {
-        "Capture system, application, or microphone audio, save instant replays, and edit clips."
+        "Capture system, application, or microphone audio, save instant replays, edit clips, and play a soundboard."
     }
 
     fn icon(&self) -> &'static str {
@@ -225,6 +230,41 @@ mod tests {
         let clip = controller.library().get(&clip_id).unwrap();
         assert!(!clip.missing);
         controller.stop().unwrap();
+        controller.shutdown();
+    }
+
+    #[test]
+    fn soundboard_plays_rendered_clip_and_survives_missing_files() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(controller.rolling_buffer(), 1, 0.4);
+        let saved = controller.save_replay().unwrap();
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let page_id = controller.soundboard_state(None).unwrap().pages[0]
+            .id
+            .clone();
+        let board = controller
+            .add_clip_to_soundboard(&clip_id, Some(&page_id))
+            .unwrap();
+        assert_eq!(board.buttons.len(), 1);
+        let button_id = board.buttons[0].id.clone();
+        let playing = controller.play_soundboard_button(&button_id).unwrap();
+        assert_eq!(playing.playback.active_voice_count, 1);
+        controller.pause_soundboard_button(&button_id).unwrap();
+        controller.resume_soundboard_button(&button_id).unwrap();
+        controller.restart_soundboard_button(&button_id).unwrap();
+        controller
+            .set_soundboard_button_loop(&button_id, true)
+            .unwrap();
+        controller.stop_soundboard_button(&button_id).unwrap();
+        controller.stop_all_soundboard().unwrap();
+
+        let clip = controller.library().get(&clip_id).unwrap();
+        std::fs::remove_file(&clip.original_path).unwrap();
+        let missing = controller.soundboard_state(None).unwrap();
+        assert!(missing.buttons[0].missing);
+        let err = controller.play_soundboard_button(&button_id).unwrap_err();
+        assert!(err.to_string().contains("missing"));
         controller.shutdown();
     }
 

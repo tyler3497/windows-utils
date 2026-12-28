@@ -67,6 +67,7 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] README, architecture, releasing, and adding-a-module documentation
 - [x] Audio Studio Milestone 1: capture engine, rolling Instant Replay buffer, Save Replay hotkey
 - [x] Audio Studio Milestone 2: clip library, non-destructive editor, waveform preview, WAV/OGG export
+- [x] Audio Studio Milestone 3: polyphonic soundboard, pages/buttons, hotkeys, and library integration
 - [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
 - [ ] Optional later: crash diagnostics UI and log export
 

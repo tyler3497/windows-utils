@@ -155,6 +155,12 @@ Imports decode through Symphonia (WAV, MP3, OGG, FLAC, AAC/M4A) into 48 kHz ster
 
 When **Auto-open in editor on save** is enabled, Save Replay (button or hotkey) opens the Clip Editor with the new recording.
 
+## Audio Studio Soundboard (Milestone 3)
+
+The soundboard mixer lives in `crates/audio-engine` and plays pre-decoded 48 kHz stereo `f32` clip buffers from a fixed voice pool. Control commands are queued off the WASAPI thread. The render path applies per-button and master gain ramps, overlap modes (`AllowOverlap`, `StopPrevious`, `PreventDuplicate`), and soft-clipping on the summed output. Milestone 4 can pull those mixed frames through the same render API. Local playback uses a selected WASAPI render device, or the current default, and never changes the Windows default device. A mock sink drives deterministic tests.
+
+Pages, buttons, and soundboard settings are stored in `audio-library.db` through an idempotent second migration that leaves existing clip rows untouched. Button and Stop All hotkeys register through the host shortcut registry, including conflict checks against Audio Switcher, Instant Replay, and other soundboard buttons. Missing clip files keep the button on the board and surface a missing-clip indicator.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:

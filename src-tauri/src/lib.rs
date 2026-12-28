@@ -127,12 +127,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Ok(studio_settings) = audio_studio.load_settings() {
                 shortcut::apply_audio_studio_from_settings(app.handle(), &studio_settings);
             }
+            shortcut::apply_soundboard_hotkeys(app.handle());
             commands::apply_window_preferences(app.handle(), &settings);
             commands::apply_autostart(app.handle(), settings.launch_at_startup);
             updater::spawn_startup_update_check(app.handle().clone());
             let playhead_app = app.handle().clone();
             audio_studio.set_playhead_callback(move |snapshot| {
                 let _ = playhead_app.emit("audio-studio://playhead", snapshot);
+            });
+            let soundboard_app = app.handle().clone();
+            audio_studio.set_soundboard_callback(move |snapshot| {
+                let _ = soundboard_app.emit("audio-studio://soundboard-playback", snapshot);
             });
 
             spawn_audio_event_forwarder(
@@ -223,6 +228,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::set_audio_preview_selection,
             commands::preview_audio_selection,
             commands::get_audio_playback_state,
+            commands::get_soundboard_state,
+            commands::create_soundboard_page,
+            commands::rename_soundboard_page,
+            commands::delete_soundboard_page,
+            commands::reorder_soundboard_pages,
+            commands::create_soundboard_button,
+            commands::update_soundboard_button,
+            commands::delete_soundboard_button,
+            commands::reorder_soundboard_buttons,
+            commands::add_clip_to_soundboard,
+            commands::update_soundboard_settings,
+            commands::play_soundboard_button,
+            commands::stop_soundboard_button,
+            commands::pause_soundboard_button,
+            commands::resume_soundboard_button,
+            commands::restart_soundboard_button,
+            commands::set_soundboard_button_loop,
+            commands::stop_all_soundboard,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,

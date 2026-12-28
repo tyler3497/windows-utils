@@ -6,7 +6,7 @@ use std::thread;
 
 use audio_engine::{
     list_audio_apps, list_devices, AudioApp, CaptureDevice, CaptureEngine, CaptureSource,
-    CaptureStatus, DeviceFlow, PlaybackEngine, PlaybackSnapshot,
+    CaptureStatus, DeviceFlow, PlaybackEngine, PlaybackSnapshot, SoundboardEngine,
 };
 use chrono::Utc;
 use module_api::ModuleSettingsStore;
@@ -96,20 +96,24 @@ pub struct WaveformView {
 pub struct AudioStudioController {
     engine: CaptureEngine,
     playback: PlaybackEngine,
-    library: ClipLibrary,
+    pub(crate) soundboard: SoundboardEngine,
+    pub(crate) library: ClipLibrary,
     paths: AudioPaths,
     settings_store: Arc<dyn ModuleSettingsStore>,
     event_bus: EventBus,
-    last_error: Mutex<Option<String>>,
-    last_notice: Mutex<Option<String>>,
+    pub(crate) last_error: Mutex<Option<String>>,
+    pub(crate) last_notice: Mutex<Option<String>>,
     last_saved: Mutex<Option<SavedReplay>>,
     last_saved_clip_id: Mutex<Option<String>>,
     open_editor_clip_id: Mutex<Option<String>>,
     selected_clip_id: Mutex<Option<String>>,
     peak_cache: Mutex<HashMap<String, WaveformPeaks>>,
+    pub(crate) pcm_cache: crate::board::SharedPcmCache,
     shortcut_registered: Mutex<bool>,
     shortcut_error: Mutex<Option<String>>,
-    use_mock: bool,
+    pub(crate) stop_all_hotkey_error: Mutex<Option<String>>,
+    pub(crate) button_hotkey_errors: Mutex<HashMap<String, String>>,
+    pub(crate) use_mock: bool,
 }
 
 impl AudioStudioController {
@@ -150,9 +154,15 @@ impl AudioStudioController {
         } else {
             PlaybackEngine::new()?
         };
-        Ok(Self {
+        let soundboard = if use_mock {
+            SoundboardEngine::mock()
+        } else {
+            SoundboardEngine::new()?
+        };
+        let controller = Self {
             engine,
             playback,
+            soundboard,
             library,
             paths,
             settings_store,
@@ -164,10 +174,15 @@ impl AudioStudioController {
             open_editor_clip_id: Mutex::new(None),
             selected_clip_id: Mutex::new(None),
             peak_cache: Mutex::new(HashMap::new()),
+            pcm_cache: Mutex::new(crate::board::PcmCache::default()),
             shortcut_registered: Mutex::new(false),
             shortcut_error: Mutex::new(None),
+            stop_all_hotkey_error: Mutex::new(None),
+            button_hotkey_errors: Mutex::new(HashMap::new()),
             use_mock,
-        })
+        };
+        controller.apply_persisted_soundboard_settings()?;
+        Ok(controller)
     }
 
     pub fn load_settings(&self) -> StudioResult<AudioStudioSettings> {
@@ -526,6 +541,7 @@ impl AudioStudioController {
         clip.updated_at = now_rfc3339();
         self.library.update(&clip)?;
         self.peak_cache.lock().remove(id);
+        self.invalidate_clip_pcm(id);
         let rendered = self.render_clip(&clip)?;
         let position = self.playback.snapshot().position_seconds;
         self.playback.load(rendered)?;
@@ -541,6 +557,7 @@ impl AudioStudioController {
         clip.rendered_path = Some(rendered_path.display().to_string());
         clip.updated_at = now_rfc3339();
         self.library.update(&clip)?;
+        self.invalidate_clip_pcm(id);
         *self.last_notice.lock() = Some(format!("Saved {}.", clip.name));
         self.editor_state(None, None)
     }
@@ -614,6 +631,7 @@ impl AudioStudioController {
             let _ = fs::remove_file(&clip.original_path);
         }
         self.peak_cache.lock().remove(id);
+        self.invalidate_clip_pcm(id);
         if self.selected_clip_id.lock().as_deref() == Some(id) {
             *self.selected_clip_id.lock() = None;
             let _ = self.playback.stop();
@@ -721,6 +739,7 @@ impl AudioStudioController {
     }
 
     pub fn shutdown(&self) {
+        self.soundboard.shutdown();
         self.playback.shutdown();
         self.engine.shutdown();
         if let Err(err) = self.library.flush() {
@@ -753,7 +772,7 @@ impl AudioStudioController {
             .collect())
     }
 
-    fn render_clip(&self, clip: &ClipRecord) -> StudioResult<Vec<f32>> {
+    pub(crate) fn render_clip(&self, clip: &ClipRecord) -> StudioResult<Vec<f32>> {
         if clip.missing {
             return Err(StudioError::Message(
                 "The original audio file is missing.".into(),
