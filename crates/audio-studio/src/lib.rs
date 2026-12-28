@@ -24,7 +24,8 @@ pub use board::{
 pub use decode::{decode_file, DecodedAudio};
 pub use edit::{
     db_to_gain, gain_to_db, peak_normalize_gain, render_recipe, render_recipe_cancellable,
-    rendered_duration_for_recipe, split_recipes, CutRange, EditRecipe,
+    rendered_duration_for_recipe, sanitize_gain, split_recipes, CutRange, EditRecipe, MAX_GAIN_DB,
+    MIN_GAIN_DB, WARN_GAIN_DB,
 };
 pub use encode::{write_ogg, write_wav};
 pub use engine::{
@@ -105,7 +106,7 @@ impl UtilityModule for AudioStudioModule {
                     key: "bufferDurationSeconds".into(),
                     label: "Replay buffer duration".into(),
                     description:
-                        "Seconds of audio kept in the rolling Instant Replay buffer (5–15).".into(),
+                        "Seconds of audio kept in the rolling Instant Replay buffer (5–300).".into(),
                     kind: SettingKind::Integer,
                     default: json!(defaults.buffer_duration_seconds),
                 },
@@ -231,7 +232,7 @@ mod tests {
     fn clip_speed_pitch_persist_and_invalidate_soundboard_cache() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.4);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.4);
         let saved = controller.save_replay().unwrap();
         let clip_id = saved.last_saved_clip_id.expect("clip id");
         let page_id = controller.soundboard_state(None).unwrap().pages[0]
@@ -267,7 +268,7 @@ mod tests {
     fn missing_clip_files_fail_playback_without_crashing() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.3);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.3);
         let saved = controller.save_replay().unwrap();
         let clip_id = saved.last_saved_clip_id.expect("clip id");
         let clip = controller.library().get(&clip_id).unwrap();
@@ -283,7 +284,7 @@ mod tests {
     fn stress_mixer_soundboard_and_repeated_start_stop() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.35);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.35);
         let clip_id = controller
             .save_replay()
             .unwrap()
@@ -322,7 +323,7 @@ mod tests {
     fn mock_capture_fills_buffer_and_saves_wav() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.3);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.3);
         let snapshot = controller.snapshot().unwrap();
         assert_eq!(snapshot.capture_status, "capturing");
         assert!(snapshot.buffer_seconds > 0.0);
@@ -346,7 +347,7 @@ mod tests {
     fn soundboard_plays_rendered_clip_and_survives_missing_files() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.4);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.4);
         let saved = controller.save_replay().unwrap();
         let clip_id = saved.last_saved_clip_id.expect("clip id");
         let page_id = controller.soundboard_state(None).unwrap().pages[0]
@@ -413,7 +414,7 @@ mod tests {
     fn pause_resume_and_clear_buffer() {
         let (controller, _) = controller();
         controller.start().unwrap();
-        fill_seconds(controller.rolling_buffer(), 1, 0.2);
+        fill_seconds(&controller.rolling_buffer(), 1, 0.2);
         controller.pause().unwrap();
         assert_eq!(controller.snapshot().unwrap().capture_status, "paused");
         let cleared = controller.clear_buffer().unwrap();
@@ -478,5 +479,75 @@ mod tests {
         assert_eq!(stored.target_device_id.as_deref(), Some("cable-in"));
         assert_eq!(stored.sample_rate, "hz44100");
         controller.shutdown();
+    }
+
+    #[test]
+    fn replay_buffer_accepts_five_minutes_and_rejects_beyond() {
+        let (controller, _) = controller();
+        let snapshot = controller.set_buffer_duration(300).unwrap();
+        assert_eq!(snapshot.settings.buffer_duration_seconds, 300);
+        assert_eq!(controller.rolling_buffer().duration_secs(), 300);
+        let clamped = controller.set_buffer_duration(900).unwrap();
+        assert_eq!(clamped.settings.buffer_duration_seconds, 300);
+        controller.shutdown();
+    }
+
+    #[test]
+    fn soundboard_volume_allows_five_hundred_percent() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(&controller.rolling_buffer(), 1, 0.4);
+        let saved = controller.save_replay().unwrap();
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let page_id = controller.soundboard_state(None).unwrap().pages[0]
+            .id
+            .clone();
+        let board = controller
+            .create_soundboard_button(audio_studio_button_draft(&page_id, &clip_id, 5.0))
+            .unwrap();
+        assert!((board.buttons[0].volume - 5.0).abs() < f32::EPSILON);
+        let settings = controller
+            .update_soundboard_settings(crate::SoundboardSettings {
+                master_volume: 5.0,
+                ..board.settings
+            })
+            .unwrap();
+        assert!((settings.settings.master_volume - 5.0).abs() < f32::EPSILON);
+        controller
+            .play_soundboard_button(&board.buttons[0].id)
+            .unwrap();
+        controller.shutdown();
+    }
+
+    #[test]
+    fn extreme_clip_gain_persists_and_renders_finite_audio() {
+        let (controller, _) = controller();
+        controller.start().unwrap();
+        fill_seconds(&controller.rolling_buffer(), 1, 0.4);
+        let saved = controller.save_replay().unwrap();
+        let clip_id = saved.last_saved_clip_id.expect("clip id");
+        let mut recipe = controller.library().get(&clip_id).unwrap().edit_recipe;
+        recipe.gain = crate::db_to_gain(1000.0);
+        controller.update_recipe(&clip_id, recipe).unwrap();
+        let loaded = controller.library().get(&clip_id).unwrap();
+        assert!(loaded.edit_recipe.gain.is_finite());
+        assert!(crate::gain_to_db(loaded.edit_recipe.gain) > 12.0);
+        controller.select_clip(&clip_id).unwrap();
+        controller.play_preview().unwrap();
+        controller.shutdown();
+    }
+
+    fn audio_studio_button_draft(
+        page_id: &str,
+        clip_id: &str,
+        volume: f32,
+    ) -> crate::SoundboardButtonDraft {
+        crate::SoundboardButtonDraft {
+            page_id: Some(page_id.to_string()),
+            clip_id: Some(clip_id.to_string()),
+            volume: Some(volume),
+            name: Some("Loud".into()),
+            ..crate::SoundboardButtonDraft::default()
+        }
     }
 }

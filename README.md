@@ -59,8 +59,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for workspace boundaries, regis
 
 Audio Studio keeps Instant Replay, clip editing, soundboard playback, mixing, and virtual microphone routing in one module. None of these paths change the Windows default playback or recording device.
 
-- **Instant Replay** keeps a rolling 5–15 second buffer from system output, one application, or a microphone. Save Replay writes a WAV and registers the clip.
-- **Clip Editor** stores a non-destructive recipe: trim, cut, split, fades, gain, speed, and pitch. Speed is 0.5×–2.0× with **Preserve pitch** (WSOLA time-stretch) or **Varispeed** (pitch follows speed). Pitch covers ±12 semitones plus cents without changing duration. Volume is a dB slider on the existing gain, with peak normalize. Preview, Save, Save as new clip, WAV/OGG export, waveform duration, and soundboard buffers all use the rendered recipe. Original recordings stay untouched.
+- **Instant Replay** keeps a rolling 5 second to 5 minute buffer from system output, one application, or a microphone. Save Replay writes a WAV and registers the clip.
+- **Clip Editor** stores a non-destructive recipe: trim, cut, split, fades, gain, speed, and pitch. Speed is 0.5×–2.0× with **Preserve pitch** (WSOLA time-stretch) or **Varispeed** (pitch follows speed). Pitch covers ±12 semitones plus cents without changing duration. Volume is a dB control from -60 to +1000 with a warning above +12 dB, plus peak normalize. Preview, Save, Save as new clip, WAV/OGG export, waveform duration, and soundboard buffers all use the rendered recipe. Original recordings stay untouched.
 - **Soundboard** plays pre-decoded clips from pages and buttons, with hotkeys, overlap modes, and Stop All. An optional always-on-top compact window can be opened from the Soundboard tab or the tray.
 - **Mixer** combines the live microphone and soundboard with meters, mute, and an optional limiter. Local monitoring never changes the Windows default device.
 - **Virtual Microphone** sends the mixer output to a virtual audio cable so other apps can select that cable as their input. Setup notes are below.

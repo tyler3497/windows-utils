@@ -263,6 +263,7 @@ export interface PlaybackSnapshot {
   selectionStart: number | null;
   selectionEnd: number | null;
   previewSelection: boolean;
+  looping: boolean;
 }
 
 export interface WaveformPeak {

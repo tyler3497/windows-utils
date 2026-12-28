@@ -325,7 +325,7 @@ impl AudioStudioController {
             icon: empty_to_none(draft.icon),
             clip_id,
             hotkey: empty_to_none(draft.hotkey),
-            volume: draft.volume.unwrap_or(1.0).clamp(0.0, 1.0),
+            volume: audio_engine::clamp_soundboard_volume(draft.volume.unwrap_or(1.0)),
             loop_enabled: draft.loop_enabled.unwrap_or(false),
             overlap_mode: empty_to_none(draft.overlap_mode),
             sort_order: draft
@@ -370,7 +370,7 @@ impl AudioStudioController {
             button.hotkey = empty_to_none(draft.hotkey);
         }
         if let Some(volume) = draft.volume {
-            button.volume = volume.clamp(0.0, 1.0);
+            button.volume = audio_engine::clamp_soundboard_volume(volume);
             let _ = self.soundboard.set_button_volume(id, button.volume);
         }
         if let Some(loop_enabled) = draft.loop_enabled {
@@ -428,7 +428,7 @@ impl AudioStudioController {
         settings: SoundboardSettings,
     ) -> StudioResult<SoundboardState> {
         let mut settings = settings;
-        settings.master_volume = settings.master_volume.clamp(0.0, 1.0);
+        settings.master_volume = audio_engine::clamp_soundboard_volume(settings.master_volume);
         settings.overlap_mode = OverlapMode::parse(&settings.overlap_mode).as_str().into();
         settings.stop_all_hotkey = empty_to_none(settings.stop_all_hotkey);
         settings.output_device_id = empty_to_none(settings.output_device_id);

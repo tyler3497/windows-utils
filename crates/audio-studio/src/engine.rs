@@ -237,6 +237,7 @@ impl AudioStudioController {
         &self,
         settings: &AudioStudioSettings,
     ) -> StudioResult<AudioStudioSnapshot> {
+        let settings = AudioStudioSettings::from_json(&settings.to_json());
         let payload = settings.to_json();
         let object = payload.as_object().ok_or_else(|| {
             StudioError::Message("audio studio settings must serialize to an object".into())
@@ -467,7 +468,7 @@ impl AudioStudioController {
         &self.library
     }
 
-    pub fn rolling_buffer(&self) -> &audio_engine::RollingBuffer {
+    pub fn rolling_buffer(&self) -> std::sync::Arc<audio_engine::RollingBuffer> {
         self.engine.buffer()
     }
 
@@ -812,6 +813,10 @@ impl AudioStudioController {
 
     pub fn preview_selection(&self) -> StudioResult<PlaybackSnapshot> {
         Ok(self.playback.preview_selection()?)
+    }
+
+    pub fn set_preview_loop(&self, looping: bool) -> StudioResult<PlaybackSnapshot> {
+        Ok(self.playback.set_looping(looping))
     }
 
     pub fn playback_snapshot(&self) -> PlaybackSnapshot {

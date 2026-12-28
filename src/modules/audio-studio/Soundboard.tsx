@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AppWindow, Square } from "lucide-react";
 import { EmptyState } from "../../components/EmptyState";
 import { ShortcutRecorder } from "../../components/ShortcutRecorder";
 import { Toggle } from "../../components/Toggle";
+import { MAX_SOUNDBOARD_VOLUME } from "../../lib/audioMath";
 import {
   createSoundboardButton,
   createSoundboardPage,
@@ -30,6 +32,7 @@ import type {
   SoundboardState,
 } from "../../types";
 import { SOUNDBOARD_COLORS } from "../../types";
+import { SoundboardTransport } from "./SoundboardTransport";
 
 const OVERLAP_OPTIONS: { id: SoundboardOverlapMode; label: string }[] = [
   { id: "allowOverlap", label: "Allow Overlap" },
@@ -128,19 +131,23 @@ export function Soundboard() {
             className="btn primary"
             type="button"
             disabled={busy}
+            title="Stop every playing sound"
             onClick={() => void run(() => stopAllSoundboard())}
           >
+            <Square size={14} />
             Stop All
           </button>
           <button
             className="btn"
             type="button"
+            title="Open an always-on-top compact soundboard"
             onClick={() =>
               void openCompactSoundboard().catch((err: unknown) =>
                 setError(err instanceof Error ? err.message : String(err)),
               )
             }
           >
+            <AppWindow size={14} />
             Open compact window
           </button>
         </div>
@@ -157,7 +164,7 @@ export function Soundboard() {
               id="soundboard-master"
               type="range"
               min={0}
-              max={1}
+              max={MAX_SOUNDBOARD_VOLUME}
               step={0.01}
               value={settings?.masterVolume ?? 1}
               disabled={!settings || busy}
@@ -384,7 +391,6 @@ export function Soundboard() {
               const voices = voicesFor(button.id);
               const playing = voices.some((voice) => voice.status === "playing");
               const paused = voices.some((voice) => voice.status === "paused");
-              const progress = voices[0]?.progress ?? 0;
               return (
                 <article
                   key={button.id}
@@ -396,7 +402,8 @@ export function Soundboard() {
                   <button
                     className="soundboard-trigger"
                     type="button"
-                    disabled={busy}
+                    disabled={busy || button.missing}
+                    title={button.missing ? "Clip file is missing" : `Play ${button.name}`}
                     onClick={() => void run(() => playSoundboardButton(button.id))}
                   >
                     <span className="soundboard-swatch" style={{ background: button.color }} />
@@ -409,61 +416,28 @@ export function Soundboard() {
                         ? "Missing clip"
                         : button.clipName ?? "Linked clip"}
                       {button.hotkey ? ` · ${button.hotkey}` : ""}
+                      {` · ${Math.round(button.volume * 100)}%`}
                     </span>
                   </button>
                   {button.missing ? <span className="pill warn">Missing clip</span> : null}
-                  {playing || paused ? (
-                    <div className="buffer-track" aria-hidden="true">
-                      <div className="buffer-fill" style={{ width: `${Math.round(progress * 100)}%` }} />
-                    </div>
-                  ) : null}
+                  {playing ? <span className="pill ok">Playing</span> : null}
+                  {paused ? <span className="pill">Paused</span> : null}
                   {button.hotkeyError ? <p className="danger-text">{button.hotkeyError}</p> : null}
-                  <div className="soundboard-controls">
-                    {playing ? (
-                      <button
-                        className="btn"
-                        type="button"
-                        onClick={() => void run(() => pauseSoundboardButton(button.id))}
-                      >
-                        Pause
-                      </button>
-                    ) : null}
-                    {paused ? (
-                      <button
-                        className="btn"
-                        type="button"
-                        onClick={() => void run(() => resumeSoundboardButton(button.id))}
-                      >
-                        Resume
-                      </button>
-                    ) : null}
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => void run(() => restartSoundboardButton(button.id))}
-                    >
-                      Restart
-                    </button>
-                    <button
-                      className="btn"
-                      type="button"
-                      onClick={() => void run(() => stopSoundboardButton(button.id))}
-                    >
-                      Stop
-                    </button>
-                    <button
-                      className={`btn ${button.loopEnabled ? "primary" : ""}`}
-                      type="button"
-                      onClick={() =>
-                        void run(() => setSoundboardButtonLoop(button.id, !button.loopEnabled))
-                      }
-                    >
-                      Loop
-                    </button>
-                    <button className="btn" type="button" onClick={() => setEditing(button)}>
-                      Edit
-                    </button>
-                  </div>
+                  <SoundboardTransport
+                    voices={voices}
+                    looping={button.loopEnabled}
+                    disabled={busy || button.missing}
+                    onPause={() => void run(() => pauseSoundboardButton(button.id))}
+                    onResume={() => void run(() => resumeSoundboardButton(button.id))}
+                    onRestart={() => void run(() => restartSoundboardButton(button.id))}
+                    onStop={() => void run(() => stopSoundboardButton(button.id))}
+                    onToggleLoop={() =>
+                      void run(() => setSoundboardButtonLoop(button.id, !button.loopEnabled))
+                    }
+                  />
+                  <button className="btn" type="button" onClick={() => setEditing(button)}>
+                    Edit
+                  </button>
                 </article>
               );
             })}
@@ -590,15 +564,31 @@ function ButtonEditor({
       </div>
       <div className="field">
         <label htmlFor="button-volume">Button volume ({Math.round(volume * 100)}%)</label>
-        <input
-          id="button-volume"
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={volume}
-          onChange={(event) => setVolume(Number(event.target.value))}
-        />
+        <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
+          <input
+            id="button-volume"
+            type="range"
+            min={0}
+            max={MAX_SOUNDBOARD_VOLUME}
+            step={0.01}
+            value={volume}
+            onChange={(event) => setVolume(Number(event.target.value))}
+          />
+          <input
+            aria-label="Button volume percent"
+            type="number"
+            min={0}
+            max={500}
+            step={1}
+            value={Math.round(volume * 100)}
+            onChange={(event) =>
+              setVolume(Math.min(MAX_SOUNDBOARD_VOLUME, Math.max(0, Number(event.target.value) / 100)))
+            }
+          />
+        </div>
+        {volume > 1 ? (
+          <p className="muted">Volumes above 100% are limited by the soundboard soft clipper.</p>
+        ) : null}
       </div>
       <div className="row">
         <div>

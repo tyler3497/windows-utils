@@ -213,7 +213,7 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `start_audio_studio_capture` / `stop_audio_studio_capture` | Start or stop rolling capture |
 | `pause_audio_studio_capture` / `resume_audio_studio_capture` | Pause or resume writing to the buffer |
 | `clear_audio_studio_buffer` | Drop buffered audio without stopping capture |
-| `set_audio_studio_buffer_duration` | Change the 5–15 second replay window |
+| `set_audio_studio_buffer_duration` | Change the 5–300 second replay window |
 | `set_audio_studio_capture_source` | Switch system, application, or microphone capture |
 | `save_audio_studio_replay` | Snapshot the buffer, write a WAV, and register the clip |
 | `refresh_audio_studio_sources` | Re-enumerate devices and audio-producing apps |

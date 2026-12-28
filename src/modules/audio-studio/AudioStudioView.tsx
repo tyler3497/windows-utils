@@ -4,7 +4,10 @@ import { AudioSettings } from "./AudioSettings";
 import { ClipEditor } from "./ClipEditor";
 import { Soundboard } from "./Soundboard";
 import { VirtualMicrophone } from "./VirtualMicrophone";
+import { Pause, Play, Save, Square } from "lucide-react";
+import { BufferDurationControl } from "../../components/BufferDurationControl";
 import { EmptyState } from "../../components/EmptyState";
+import { formatMmSs } from "../../lib/audioMath";
 import { ShortcutRecorder } from "../../components/ShortcutRecorder";
 import { Toggle } from "../../components/Toggle";
 import {
@@ -150,7 +153,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
         <p>Keep a rolling capture buffer, save instant replays, edit clips, trigger a soundboard, mix live microphone audio, and send the mix to a virtual cable microphone.</p>
       </div>
 
-      <div className="mode-pills">
+      <div className="mode-pills studio-tabs">
         <button
           className={`btn ${tab === "replay" ? "primary" : ""}`}
           type="button"
@@ -221,7 +224,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
         <div>
           <div className="row">
             <span className="muted">
-              Buffer {state ? state.bufferSeconds.toFixed(1) : "0.0"}s / {settings.bufferDurationSeconds}s
+              Buffer {formatMmSs(state?.bufferSeconds ?? 0)} / {formatMmSs(settings.bufferDurationSeconds)}
             </span>
             <span className="muted">{fillPercent}%</span>
           </div>
@@ -230,45 +233,46 @@ export function AudioStudioView(_props: ModuleViewProps) {
           </div>
         </div>
         <div className="row" style={{ justifyContent: "flex-start", flexWrap: "wrap" }}>
-          {!capturing && !paused ? (
-            <button
-              className="btn primary"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => startAudioStudioCapture())}
-            >
-              Start capture
-            </button>
-          ) : (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => stopAudioStudioCapture())}
-            >
-              Stop
-            </button>
-          )}
-          {capturing ? (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => pauseAudioStudioCapture())}
-            >
-              Pause
-            </button>
-          ) : null}
-          {paused ? (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => resumeAudioStudioCapture())}
-            >
-              Resume
-            </button>
-          ) : null}
+          <button
+            className="btn primary"
+            type="button"
+            disabled={busy || capturing || paused}
+            title="Start rolling capture"
+            onClick={() => void run(() => startAudioStudioCapture())}
+          >
+            <Play size={14} />
+            Start capture
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy || !capturing}
+            title="Pause capture without clearing the buffer"
+            onClick={() => void run(() => pauseAudioStudioCapture())}
+          >
+            <Pause size={14} />
+            Pause
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy || !paused}
+            title="Resume capture"
+            onClick={() => void run(() => resumeAudioStudioCapture())}
+          >
+            <Play size={14} />
+            Resume
+          </button>
+          <button
+            className="btn"
+            type="button"
+            disabled={busy || (!capturing && !paused)}
+            title="Stop capture"
+            onClick={() => void run(() => stopAudioStudioCapture())}
+          >
+            <Square size={14} />
+            Stop
+          </button>
           <button
             className="btn"
             type="button"
@@ -292,6 +296,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
               })
             }
           >
+            <Save size={14} />
             Save Replay
           </button>
         </div>
@@ -452,37 +457,22 @@ export function AudioStudioView(_props: ModuleViewProps) {
           </div>
         )}
 
-        <div className="field">
-          <label htmlFor="studio-duration">Buffer duration ({settings.bufferDurationSeconds}s)</label>
-          <input
-            id="studio-duration"
-            type="range"
-            min={5}
-            max={15}
-            step={1}
-            value={settings.bufferDurationSeconds}
-            disabled={busy}
-            onChange={(event) => {
-              const seconds = Number(event.target.value);
-              setState((current) =>
-                current
-                  ? {
-                      ...current,
-                      settings: { ...current.settings, bufferDurationSeconds: seconds },
-                    }
-                  : current,
-              );
-            }}
-            onMouseUp={(event) => {
-              const seconds = Number((event.target as HTMLInputElement).value);
-              void run(() => setAudioStudioBufferDuration(seconds));
-            }}
-            onKeyUp={(event) => {
-              const seconds = Number((event.target as HTMLInputElement).value);
-              void run(() => setAudioStudioBufferDuration(seconds));
-            }}
-          />
-        </div>
+        <BufferDurationControl
+          id="studio-duration"
+          seconds={settings.bufferDurationSeconds}
+          disabled={busy}
+          onChange={(seconds) => {
+            setState((current) =>
+              current
+                ? {
+                    ...current,
+                    settings: { ...current.settings, bufferDurationSeconds: seconds },
+                  }
+                : current,
+            );
+          }}
+          onCommit={(seconds) => void run(() => setAudioStudioBufferDuration(seconds))}
+        />
       </section>
 
       <section className="card stack">

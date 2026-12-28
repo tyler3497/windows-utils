@@ -48,17 +48,17 @@ pub use playback::{
     MockPlaybackSink, PlaybackEngine, PlaybackSnapshot, PlaybackStatus, SharedPlayhead,
 };
 pub use ring::{
-    bytes_for_duration, clamp_duration, samples_for_duration, RollingBuffer, DEFAULT_DURATION_SECS,
-    MAX_DURATION_SECS, MIN_DURATION_SECS,
+    bytes_for_duration, clamp_duration, samples_for_duration, RollingBuffer, BYTES_PER_SECOND,
+    DEFAULT_DURATION_SECS, MAX_DURATION_SECS, MIN_DURATION_SECS,
 };
 pub use sessions::SessionCatalog;
 pub use sink::{
     MixedOutputTap, MixerSink, MixerSinkFormat, MockRenderSink, NullSink, SharedMockRenderSink,
 };
 pub use soundboard::{
-    render_soundboard_frames, soft_clip, CachedClipPcm, OverlapMode, PlayVoiceRequest, SharedMixer,
-    SoundboardEngine, SoundboardPlaybackSnapshot, SoundboardVoiceSnapshot, VoiceMixer,
-    GAIN_RAMP_FRAMES, MAX_VOICES,
+    clamp_soundboard_volume, render_soundboard_frames, soft_clip, CachedClipPcm, OverlapMode,
+    PlayVoiceRequest, SharedMixer, SoundboardEngine, SoundboardPlaybackSnapshot,
+    SoundboardVoiceSnapshot, VoiceMixer, GAIN_RAMP_FRAMES, MAX_SOUNDBOARD_VOLUME, MAX_VOICES,
 };
 pub use spsc::SpscSampleRing;
 pub use types::{AudioApp, CaptureDevice, CaptureSource, DeviceChange, DeviceFlow};

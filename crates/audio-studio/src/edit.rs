@@ -23,7 +23,7 @@ pub struct EditRecipe {
     pub trim_start_seconds: f32,
     pub trim_end_seconds: Option<f32>,
     pub cuts: Vec<CutRange>,
-    pub gain: f32,
+    pub gain: f64,
     pub fade_in_seconds: f32,
     pub fade_out_seconds: f32,
     #[serde(default = "default_speed")]
@@ -75,11 +75,7 @@ impl EditRecipe {
         }
         self.cuts
             .sort_by(|a, b| a.start_seconds.total_cmp(&b.start_seconds));
-        self.gain = if self.gain.is_finite() {
-            self.gain.clamp(0.0, 4.0)
-        } else {
-            1.0
-        };
+        self.gain = sanitize_gain(self.gain);
         self.fade_in_seconds = self.fade_in_seconds.max(0.0);
         self.fade_out_seconds = self.fade_out_seconds.max(0.0);
         self.speed = if self.speed.is_finite() {
@@ -209,35 +205,56 @@ pub fn rendered_duration_for_recipe(recipe: &EditRecipe, duration_seconds: f32) 
     }
 }
 
+/// Lowest editable gain in dB. Values at or below this are treated as silence.
+pub const MIN_GAIN_DB: f64 = -60.0;
+/// Highest editable gain in dB. Linear factors are computed in `f64`.
+pub const MAX_GAIN_DB: f64 = 1000.0;
+/// Gains above this warn about clipping and loud output.
+pub const WARN_GAIN_DB: f64 = 12.0;
+
 /// Gain that brings the current render peak to 0 dBFS, using existing gain.
-pub fn peak_normalize_gain(samples: &[f32], recipe: &EditRecipe) -> f32 {
+pub fn peak_normalize_gain(samples: &[f32], recipe: &EditRecipe) -> f64 {
     let mut probe = recipe.clone();
     probe.gain = 1.0;
     let rendered = render_recipe(samples, &probe);
-    let peak = rendered
-        .iter()
-        .fold(0.0f32, |max, sample| max.max(sample.abs()));
+    let peak = rendered.iter().fold(0.0f32, |max, sample| {
+        if sample.is_finite() {
+            max.max(sample.abs())
+        } else {
+            max
+        }
+    });
     if peak <= 1.0e-6 {
         1.0
     } else {
-        (1.0 / peak).clamp(0.0, 4.0)
+        sanitize_gain(f64::from(1.0 / peak))
     }
 }
 
-pub fn gain_to_db(gain: f32) -> f32 {
-    if gain <= 1.0e-6 {
-        -60.0
+pub fn gain_to_db(gain: f64) -> f64 {
+    if !gain.is_finite() || gain <= 1.0e-12 {
+        MIN_GAIN_DB
     } else {
-        20.0 * gain.log10()
+        (20.0 * gain.log10()).clamp(MIN_GAIN_DB, MAX_GAIN_DB)
     }
 }
 
-pub fn db_to_gain(db: f32) -> f32 {
-    if db <= -60.0 {
+pub fn db_to_gain(db: f64) -> f64 {
+    if !db.is_finite() || db <= MIN_GAIN_DB {
         0.0
     } else {
-        10.0f32.powf(db / 20.0).clamp(0.0, 4.0)
+        10.0f64.powf(db.min(MAX_GAIN_DB) / 20.0)
     }
+}
+
+pub fn sanitize_gain(gain: f64) -> f64 {
+    if !gain.is_finite() {
+        return 1.0;
+    }
+    if gain <= 0.0 {
+        return 0.0;
+    }
+    db_to_gain(gain_to_db(gain))
 }
 
 /// Build recipes for a split at `at_seconds` on the original timeline.
@@ -287,14 +304,25 @@ fn apply_gain_and_fades(samples: &mut [f32], recipe: &EditRecipe) {
     for frame in 0..frames {
         let mut gain = recipe.gain;
         if fade_in > 0 && frame < fade_in {
-            gain *= frame as f32 / fade_in as f32;
+            gain *= f64::from(frame as f32 / fade_in as f32);
         }
         if fade_out > 0 && frame + fade_out >= frames {
             let remaining = frames - frame;
-            gain *= remaining as f32 / fade_out as f32;
+            gain *= f64::from(remaining as f32 / fade_out as f32);
         }
         for channel in 0..channels {
-            samples[frame * channels + channel] *= gain;
+            let index = frame * channels + channel;
+            let sample = samples[index];
+            let scaled = if sample.is_finite() {
+                f64::from(sample) * gain
+            } else {
+                0.0
+            };
+            samples[index] = if scaled.is_finite() {
+                scaled.clamp(-1.0, 1.0) as f32
+            } else {
+                0.0
+            };
         }
     }
 }
@@ -416,7 +444,7 @@ mod tests {
         let rendered = render_recipe(&samples, &recipe);
         assert!((rendered[100] - 0.125).abs() < 1.0e-5);
         let normalized = peak_normalize_gain(&samples, &EditRecipe::default());
-        assert!((normalized - 4.0).abs() < 0.01 || (normalized - (1.0 / 0.25)).abs() < 0.01);
+        assert!((normalized - (1.0 / 0.25)).abs() < 0.01);
     }
 
     #[test]
@@ -450,5 +478,56 @@ mod tests {
         assert!(recipe.preserve_pitch);
         assert_eq!(recipe.pitch_semitones, 0.0);
         assert_eq!(recipe.pitch_cents, 0.0);
+    }
+
+    #[test]
+    fn extreme_gain_stays_finite_and_hard_clips() {
+        let samples = frames(480, 0.25);
+        let recipe = EditRecipe {
+            gain: db_to_gain(1000.0),
+            ..EditRecipe::default()
+        };
+        assert!(recipe.gain.is_finite());
+        let sanitized = recipe.clone().sanitized(0.01);
+        assert!(sanitized.gain.is_finite());
+        assert!(sanitized.gain > 1.0e12);
+        let rendered = render_recipe(&samples, &recipe);
+        assert!(!rendered.is_empty());
+        assert!(rendered.iter().all(|sample| sample.is_finite()));
+        assert!(rendered.iter().all(|sample| sample.abs() <= 1.0));
+        assert!(rendered.iter().any(|sample| sample.abs() > 0.99));
+    }
+
+    #[test]
+    fn nan_and_infinite_gain_are_sanitized() {
+        let nan = EditRecipe {
+            gain: f64::NAN,
+            ..EditRecipe::default()
+        }
+        .sanitized(1.0);
+        assert!((nan.gain - 1.0).abs() < f64::EPSILON);
+        let inf = EditRecipe {
+            gain: f64::INFINITY,
+            ..EditRecipe::default()
+        }
+        .sanitized(1.0);
+        assert!((inf.gain - 1.0).abs() < f64::EPSILON);
+        let too_high = EditRecipe {
+            gain: db_to_gain(5000.0),
+            ..EditRecipe::default()
+        }
+        .sanitized(1.0);
+        assert!((gain_to_db(too_high.gain) - MAX_GAIN_DB).abs() < 0.01);
+    }
+
+    #[test]
+    fn persisted_gain_above_legacy_plus_twelve_db_is_kept() {
+        let recipe = EditRecipe {
+            gain: db_to_gain(24.0),
+            ..EditRecipe::default()
+        }
+        .sanitized(1.0);
+        assert!((gain_to_db(recipe.gain) - 24.0).abs() < 0.01);
+        assert!(recipe.gain > 4.0);
     }
 }
