@@ -8,6 +8,8 @@ members = [
     "crates/audio-switcher",
     "crates/youtube-service",
     "crates/youtube-player",
+    "crates/audio-engine",
+    "crates/audio-studio",
 ]
 
 [workspace.package]
@@ -25,6 +27,8 @@ audio-service = { path = "crates/audio-service" }
 audio-switcher = { path = "crates/audio-switcher" }
 youtube-service = { path = "crates/youtube-service" }
 youtube-player = { path = "crates/youtube-player" }
+audio-engine = { path = "crates/audio-engine" }
+audio-studio = { path = "crates/audio-studio" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -36,6 +40,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 parking_lot = "0.12"
 url = "2"
+hound = "3.5"
 
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }

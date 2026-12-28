@@ -8,6 +8,7 @@ mod updater;
 use std::sync::Arc;
 
 use audio_service::{create_audio_service, AudioEvent, MockAudioService};
+use audio_studio::{AudioStudioController, AudioStudioModule};
 use audio_switcher::{AudioSwitcherController, AudioSwitcherModule};
 use module_api::{ModuleContext, ModuleManager};
 use tauri::{Emitter, Manager, WindowEvent};
@@ -73,6 +74,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut manager = ModuleManager::new();
             manager.register(Box::new(AudioSwitcherModule::new(audio.clone())))?;
             manager.register(Box::new(YoutubePlayerModule::new(router.clone())))?;
+            manager.register(Box::new(AudioStudioModule::new()))?;
             manager.init_all(&module_ctx);
 
             let audio_switcher = Arc::new(AudioSwitcherController::new(
@@ -89,6 +91,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(err) = youtube_player.restore_on_startup() {
                 warn!(error = %err, "failed to restore YouTube player output on startup");
             }
+
+            let originals_dir = app_data.join("audio").join("originals");
+            let audio_studio = Arc::new(
+                AudioStudioController::new(db.clone(), event_bus.clone(), originals_dir).map_err(
+                    |err| {
+                        std::io::Error::other(format!("failed to start Audio Studio: {err}"))
+                    },
+                )?,
+            );
 
             let settings = match db.load_app_settings() {
                 Ok(settings) => settings,
@@ -108,11 +119,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 audio.clone(),
                 audio_switcher.clone(),
                 youtube_player.clone(),
+                audio_studio.clone(),
             ));
 
             tray::setup_tray(app.handle())?;
             if let Ok(switcher_settings) = audio_switcher.load_settings() {
                 shortcut::apply_from_settings(app.handle(), &switcher_settings);
+            }
+            if let Ok(studio_settings) = audio_studio.load_settings() {
+                shortcut::apply_audio_studio_from_settings(app.handle(), &studio_settings);
             }
             commands::apply_window_preferences(app.handle(), &settings);
             commands::apply_autostart(app.handle(), settings.launch_at_startup);
@@ -178,6 +193,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::set_youtube_volume,
             commands::refresh_youtube_audio_routing,
             commands::clear_youtube_fallback_notice,
+            commands::get_audio_studio_state,
+            commands::start_audio_studio_capture,
+            commands::stop_audio_studio_capture,
+            commands::pause_audio_studio_capture,
+            commands::resume_audio_studio_capture,
+            commands::clear_audio_studio_buffer,
+            commands::set_audio_studio_buffer_duration,
+            commands::set_audio_studio_capture_source,
+            commands::save_audio_studio_replay,
+            commands::refresh_audio_studio_sources,
             commands::check_for_updates,
             commands::install_update,
             commands::get_update_status,
@@ -201,6 +226,7 @@ fn shutdown_hub(app: &tauri::AppHandle) {
         if let Err(err) = state.youtube_player.shutdown() {
             warn!(error = %err, "failed to clear YouTube audio routing on exit");
         }
+        state.audio_studio.shutdown();
         state.audio.shutdown();
         state.modules.lock().shutdown_all(&state.module_ctx);
         if let Err(err) = state.db.flush() {

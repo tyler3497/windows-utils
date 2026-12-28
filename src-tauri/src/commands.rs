@@ -1,4 +1,5 @@
 use audio_service::AudioDevice;
+use audio_studio::{AudioStudioSettings, AudioStudioSnapshot};
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
 use serde::Serialize;
@@ -157,6 +158,16 @@ pub fn set_module_settings(
         }
     }
 
+    if module_id == audio_studio::MODULE_ID {
+        let parsed = AudioStudioSettings::from_json(&settings);
+        shortcut::apply_audio_studio_from_settings(&app, &parsed);
+        let snapshot = state.audio_studio.apply_settings(&parsed)?;
+        let _ = app.emit("audio-studio://changed", snapshot);
+        if let Some(error) = state.audio_studio.snapshot()?.shortcut_error {
+            return Err(CommandError::new(error));
+        }
+    }
+
     Ok(state.db.get_module_settings(&module_id)?)
 }
 
@@ -301,6 +312,104 @@ pub async fn install_update(app: AppHandle) -> CommandResult<()> {
 #[tauri::command]
 pub fn get_update_status(state: State<AppState>) -> Option<UpdateCheckResult> {
     state.last_update_check.lock().clone()
+}
+
+#[tauri::command]
+pub fn get_audio_studio_state(state: State<AppState>) -> CommandResult<AudioStudioSnapshot> {
+    Ok(state.audio_studio.snapshot()?)
+}
+
+#[tauri::command]
+pub fn start_audio_studio_capture(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.start()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn stop_audio_studio_capture(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.stop()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn pause_audio_studio_capture(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.pause()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn resume_audio_studio_capture(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.resume()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn clear_audio_studio_buffer(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.clear_buffer()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn set_audio_studio_buffer_duration(
+    app: AppHandle,
+    state: State<AppState>,
+    seconds: u32,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.set_buffer_duration(seconds)?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn set_audio_studio_capture_source(
+    app: AppHandle,
+    state: State<AppState>,
+    settings: AudioStudioSettings,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.set_capture_source(settings)?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn save_audio_studio_replay(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.save_replay()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    let _ = app.emit("audio-studio://saved", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn refresh_audio_studio_sources(
+    app: AppHandle,
+    state: State<AppState>,
+) -> CommandResult<AudioStudioSnapshot> {
+    let snapshot = state.audio_studio.snapshot()?;
+    let _ = app.emit("audio-studio://changed", snapshot.clone());
+    Ok(snapshot)
 }
 
 pub fn apply_window_preferences(app: &AppHandle, settings: &AppSettings) {

@@ -2,9 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   DEFAULT_AUDIO_SWITCHER_SETTINGS,
+  DEFAULT_AUDIO_STUDIO_SETTINGS,
   DEFAULT_SETTINGS,
   type AppSettings,
   type AudioDevice,
+  type AudioStudioSettings,
+  type AudioStudioState,
   type AudioSwitcherSettings,
   type AudioSwitcherState,
   type DeviceSlot,
@@ -13,6 +16,7 @@ import {
   type ModuleCatalog,
   type ModuleInfo,
   DEFAULT_YOUTUBE_PLAYER_SETTINGS,
+  type SavedReplay,
   type ThemePreference,
   type UpdateCheckResult,
   type UpdateProgress,
@@ -40,6 +44,17 @@ const FALLBACK_MODULES: ModuleInfo[] = [
     icon: "play",
     version: "0.1.3",
     capabilities: ["settings", "processAudioRouting", "embeddedPlayback"],
+    initialized: true,
+    error: null,
+  },
+  {
+    id: "audio-studio",
+    name: "Audio Studio",
+    description:
+      "Capture system, application, or microphone audio and save an instant replay clip.",
+    icon: "waveform",
+    version: "0.1.3",
+    capabilities: ["settings", "audioDevices", "globalShortcut"],
     initialized: true,
     error: null,
   },
@@ -103,6 +118,45 @@ const FALLBACK_SCHEMAS: ModuleCatalog["schemas"] = {
       },
     ],
   },
+  "audio-studio": {
+    fields: [
+      {
+        key: "bufferDurationSeconds",
+        label: "Replay buffer duration",
+        description: "Seconds of audio kept in the rolling Instant Replay buffer (5–15).",
+        kind: "integer",
+        default: 10,
+      },
+      {
+        key: "captureMode",
+        label: "Capture mode",
+        description: "systemOutput, application, or microphone.",
+        kind: "string",
+        default: "systemOutput",
+      },
+      {
+        key: "saveReplayHotkey",
+        label: "Save Replay hotkey",
+        description: "Global shortcut that writes the current replay buffer to a WAV file.",
+        kind: "shortcut",
+        default: "Ctrl+Alt+R",
+      },
+      {
+        key: "saveReplayHotkeyEnabled",
+        label: "Enable Save Replay hotkey",
+        description: "Turn the Instant Replay save shortcut on or off.",
+        kind: "boolean",
+        default: true,
+      },
+      {
+        key: "autoOpenEditorOnSave",
+        label: "Auto-open in editor on save",
+        description: "Stored for the upcoming editor. Saving a replay does not open an editor yet.",
+        kind: "boolean",
+        default: false,
+      },
+    ],
+  },
 };
 
 const PREVIEW_DEVICES: AudioDevice[] = [
@@ -121,6 +175,15 @@ const memoryModuleSettings: Record<string, Record<string, unknown>> = {};
 let previewDevices: AudioDevice[] = PREVIEW_DEVICES.map((device) => ({ ...device }));
 const previewListeners = new Set<(state: AudioSwitcherState) => void>();
 const previewYoutubeListeners = new Set<(state: YoutubePlayerState) => void>();
+const previewStudioListeners = new Set<(state: AudioStudioState) => void>();
+const previewStudioSavedListeners = new Set<(state: AudioStudioState) => void>();
+let previewStudioStatus: AudioStudioState["captureStatus"] = "idle";
+let previewStudioFill = 0;
+let previewStudioSeconds = 0;
+let previewStudioRecordings: SavedReplay[] = [];
+let previewStudioNotice: string | null = null;
+let previewStudioSaved: SavedReplay | null = null;
+let previewStudioTimer: number | null = null;
 let previewYoutubeBoundId: string | null = "preview-speakers";
 let previewYoutubeNotice: string | null = null;
 
@@ -238,6 +301,9 @@ export async function setModuleSettings(
         previewYoutubeBoundId = remembered;
       }
       emitPreviewYoutubeState();
+    }
+    if (moduleId === "audio-studio") {
+      emitPreviewStudioState();
     }
     return settings;
   }
@@ -442,6 +508,151 @@ export async function subscribeUpdateProgress(
   });
 }
 
+export async function getAudioStudioState(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    return previewStudioState();
+  }
+  return call<AudioStudioState>("get_audio_studio_state");
+}
+
+export async function startAudioStudioCapture(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    previewStudioStatus = "capturing";
+    previewStudioNotice = "Capture started.";
+    startPreviewStudioTimer();
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("start_audio_studio_capture");
+}
+
+export async function stopAudioStudioCapture(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    previewStudioStatus = "idle";
+    previewStudioNotice = "Capture stopped.";
+    stopPreviewStudioTimer();
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("stop_audio_studio_capture");
+}
+
+export async function pauseAudioStudioCapture(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    previewStudioStatus = "paused";
+    previewStudioNotice = "Capture paused.";
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("pause_audio_studio_capture");
+}
+
+export async function resumeAudioStudioCapture(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    previewStudioStatus = "capturing";
+    previewStudioNotice = "Capture resumed.";
+    startPreviewStudioTimer();
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("resume_audio_studio_capture");
+}
+
+export async function clearAudioStudioBuffer(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    previewStudioFill = 0;
+    previewStudioSeconds = 0;
+    previewStudioNotice = "Replay buffer cleared.";
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("clear_audio_studio_buffer");
+}
+
+export async function setAudioStudioBufferDuration(seconds: number): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    memoryModuleSettings["audio-studio"] = {
+      ...(memoryModuleSettings["audio-studio"] ?? defaultsFor("audio-studio")),
+      bufferDurationSeconds: seconds,
+    };
+    previewStudioNotice = `Buffer duration set to ${seconds} seconds.`;
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("set_audio_studio_buffer_duration", { seconds });
+}
+
+export async function setAudioStudioCaptureSource(
+  settings: AudioStudioSettings,
+): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    memoryModuleSettings["audio-studio"] = {
+      ...(memoryModuleSettings["audio-studio"] ?? defaultsFor("audio-studio")),
+      ...settings,
+    };
+    previewStudioNotice = "Capture source updated.";
+    return emitAndReturnStudio();
+  }
+  return call<AudioStudioState>("set_audio_studio_capture_source", { settings });
+}
+
+export async function saveAudioStudioReplay(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    if (previewStudioSeconds <= 0) {
+      throw new Error(
+        "The replay buffer is empty. Start capture and wait for audio before saving.",
+      );
+    }
+    const timestamp = new Date().toISOString();
+    const filename = `replay-preview-${Date.now()}.wav`;
+    previewStudioSaved = {
+      filename,
+      path: `(browser preview)/${filename}`,
+      timestamp,
+      durationSeconds: previewStudioSeconds,
+      source: previewStudioSettings().captureMode,
+    };
+    previewStudioRecordings = [previewStudioSaved, ...previewStudioRecordings];
+    previewStudioNotice = `Saved replay ${filename}.`;
+    const state = previewStudioState();
+    emitPreviewStudioState(state);
+    for (const listener of previewStudioSavedListeners) {
+      listener(state);
+    }
+    return state;
+  }
+  return call<AudioStudioState>("save_audio_studio_replay");
+}
+
+export async function refreshAudioStudioSources(): Promise<AudioStudioState> {
+  if (!isTauriRuntime()) {
+    return previewStudioState();
+  }
+  return call<AudioStudioState>("refresh_audio_studio_sources");
+}
+
+export async function subscribeAudioStudio(
+  onChange: (state: AudioStudioState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewStudioListeners.add(onChange);
+    return () => {
+      previewStudioListeners.delete(onChange);
+    };
+  }
+  return listen<AudioStudioState>("audio-studio://changed", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeAudioStudioSaved(
+  onChange: (state: AudioStudioState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewStudioSavedListeners.add(onChange);
+    return () => {
+      previewStudioSavedListeners.delete(onChange);
+    };
+  }
+  return listen<AudioStudioState>("audio-studio://saved", (event) => {
+    onChange(event.payload);
+  });
+}
+
 export async function subscribeAudioSwitcher(
   onChange: (state: AudioSwitcherState) => void,
 ): Promise<UnlistenFn> {
@@ -562,6 +773,101 @@ function previewYoutubeState(): YoutubePlayerState {
 function emitPreviewYoutubeState(state: YoutubePlayerState = previewYoutubeState()) {
   for (const listener of previewYoutubeListeners) {
     listener(state);
+  }
+}
+
+function previewStudioSettings(): AudioStudioSettings {
+  const stored = memoryModuleSettings["audio-studio"] ?? defaultsFor("audio-studio");
+  const mode = stored.captureMode;
+  return {
+    bufferDurationSeconds:
+      Number(stored.bufferDurationSeconds ?? DEFAULT_AUDIO_STUDIO_SETTINGS.bufferDurationSeconds) ||
+      DEFAULT_AUDIO_STUDIO_SETTINGS.bufferDurationSeconds,
+    captureMode:
+      mode === "application" || mode === "microphone" || mode === "systemOutput"
+        ? mode
+        : DEFAULT_AUDIO_STUDIO_SETTINGS.captureMode,
+    captureDeviceId: (stored.captureDeviceId as string | null) ?? null,
+    captureProcessId: (stored.captureProcessId as number | null) ?? null,
+    followDefaultDevice:
+      (stored.followDefaultDevice as boolean | undefined) ??
+      DEFAULT_AUDIO_STUDIO_SETTINGS.followDefaultDevice,
+    saveReplayHotkey:
+      (stored.saveReplayHotkey as string | undefined) ??
+      DEFAULT_AUDIO_STUDIO_SETTINGS.saveReplayHotkey,
+    saveReplayHotkeyEnabled:
+      (stored.saveReplayHotkeyEnabled as boolean | undefined) ??
+      DEFAULT_AUDIO_STUDIO_SETTINGS.saveReplayHotkeyEnabled,
+    autoOpenEditorOnSave:
+      (stored.autoOpenEditorOnSave as boolean | undefined) ??
+      DEFAULT_AUDIO_STUDIO_SETTINGS.autoOpenEditorOnSave,
+  };
+}
+
+function previewStudioState(): AudioStudioState {
+  const settings = previewStudioSettings();
+  return {
+    settings,
+    captureStatus: previewStudioStatus,
+    bufferFill: previewStudioFill,
+    bufferSeconds: previewStudioSeconds,
+    renderDevices: previewDevices.map((device) => ({
+      id: device.id,
+      name: device.name,
+      flow: "render" as const,
+      isDefault: device.isDefault,
+      isAvailable: device.isAvailable,
+    })),
+    captureDevices: [
+      {
+        id: "preview-mic",
+        name: "Preview Microphone",
+        flow: "capture",
+        isDefault: true,
+        isAvailable: true,
+      },
+    ],
+    apps: [{ pid: 4242, name: "Preview Player", exe: "preview-player.exe", sessionPids: [4242] }],
+    recordings: previewStudioRecordings,
+    lastError: null,
+    lastNotice: previewStudioNotice,
+    lastSaved: previewStudioSaved,
+    shortcutRegistered: settings.saveReplayHotkeyEnabled,
+    shortcutError: null,
+  };
+}
+
+function emitPreviewStudioState(state: AudioStudioState = previewStudioState()) {
+  for (const listener of previewStudioListeners) {
+    listener(state);
+  }
+}
+
+function emitAndReturnStudio(): AudioStudioState {
+  const state = previewStudioState();
+  emitPreviewStudioState(state);
+  return state;
+}
+
+function startPreviewStudioTimer() {
+  if (previewStudioTimer != null) {
+    return;
+  }
+  previewStudioTimer = window.setInterval(() => {
+    if (previewStudioStatus !== "capturing") {
+      return;
+    }
+    const duration = previewStudioSettings().bufferDurationSeconds;
+    previewStudioSeconds = Math.min(duration, previewStudioSeconds + 0.25);
+    previewStudioFill = duration === 0 ? 0 : previewStudioSeconds / duration;
+    emitPreviewStudioState();
+  }, 250);
+}
+
+function stopPreviewStudioTimer() {
+  if (previewStudioTimer != null) {
+    window.clearInterval(previewStudioTimer);
+    previewStudioTimer = null;
   }
 }
 

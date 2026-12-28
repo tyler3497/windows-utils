@@ -4,11 +4,13 @@ import { EmptyState } from "../components/EmptyState";
 import { ShortcutRecorder } from "../components/ShortcutRecorder";
 import { Toggle } from "../components/Toggle";
 import {
+  getAudioStudioState,
   getAudioSwitcherState,
   getModuleSettings,
   getYoutubePlayerState,
   listAudioDevices,
   setModuleSettings,
+  subscribeAudioStudio,
   subscribeAudioSwitcher,
   subscribeYoutubePlayer,
 } from "../lib/ipc";
@@ -149,6 +151,8 @@ export function Settings({ settings, modules, schemas, onSave }: SettingsProps) 
           <AudioSwitcherSettingsSection key={module.id} />
         ) : module.id === "youtube-player" ? (
           <YoutubePlayerSettingsSection key={module.id} />
+        ) : module.id === "audio-studio" ? (
+          <AudioStudioSettingsSection key={module.id} />
         ) : (
           <ModuleSettingsSection
             key={module.id}
@@ -429,6 +433,123 @@ function YoutubePlayerSettingsSection() {
       ) : null}
       {status ? (
         <p className={status.startsWith("Saved.") ? "muted" : "danger-text"} role="status">
+          {status}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function AudioStudioSettingsSection() {
+  const [values, setValues] = useState<Record<string, unknown>>({
+    bufferDurationSeconds: 10,
+    saveReplayHotkey: "Ctrl+Alt+R",
+    saveReplayHotkeyEnabled: true,
+    autoOpenEditorOnSave: false,
+  });
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const [stored, studio] = await Promise.all([
+          getModuleSettings("audio-studio"),
+          getAudioStudioState(),
+        ]);
+        if (cancelled) {
+          return;
+        }
+        setValues({
+          bufferDurationSeconds: 10,
+          saveReplayHotkey: "Ctrl+Alt+R",
+          saveReplayHotkeyEnabled: true,
+          autoOpenEditorOnSave: false,
+          ...stored,
+        });
+        if (studio.shortcutError) {
+          setStatus(studio.shortcutError);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setStatus(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+    void load();
+    const unlisten = subscribeSafely(subscribeAudioStudio, (studio) => {
+      setValues({
+        bufferDurationSeconds: studio.settings.bufferDurationSeconds,
+        saveReplayHotkey: studio.settings.saveReplayHotkey,
+        saveReplayHotkeyEnabled: studio.settings.saveReplayHotkeyEnabled,
+        autoOpenEditorOnSave: studio.settings.autoOpenEditorOnSave,
+        captureMode: studio.settings.captureMode,
+        captureDeviceId: studio.settings.captureDeviceId,
+        captureProcessId: studio.settings.captureProcessId,
+        followDefaultDevice: studio.settings.followDefaultDevice,
+      });
+      if (studio.shortcutError) {
+        setStatus(studio.shortcutError);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unlisten();
+    };
+  }, []);
+
+  async function save(next: Record<string, unknown>) {
+    setValues(next);
+    try {
+      const saved = await setModuleSettings("audio-studio", next);
+      setValues(saved);
+      setStatus("Saved.");
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  return (
+    <section className="card stack">
+      <h2>Audio Studio</h2>
+      <div className="field">
+        <label htmlFor="studio-settings-duration">Replay buffer duration (seconds)</label>
+        <span className="muted">Keep between 5 and 15 seconds of audio in the rolling buffer.</span>
+        <input
+          id="studio-settings-duration"
+          type="number"
+          min={5}
+          max={15}
+          value={Number(values.bufferDurationSeconds ?? 10)}
+          onChange={(event) =>
+            setValues({ ...values, bufferDurationSeconds: Number(event.target.value) })
+          }
+          onBlur={() => void save(values)}
+        />
+      </div>
+      <SettingToggle
+        label="Enable Save Replay hotkey"
+        description="Works while the hub is minimized to the tray. Changes apply immediately."
+        checked={Boolean(values.saveReplayHotkeyEnabled ?? true)}
+        onChange={(saveReplayHotkeyEnabled) => void save({ ...values, saveReplayHotkeyEnabled })}
+      />
+      <div className="field">
+        <label htmlFor="studio-settings-shortcut">Save Replay hotkey</label>
+        <ShortcutRecorder
+          id="studio-settings-shortcut"
+          value={String(values.saveReplayHotkey ?? "Ctrl+Alt+R")}
+          disabled={!Boolean(values.saveReplayHotkeyEnabled ?? true)}
+          onChange={(saveReplayHotkey) => void save({ ...values, saveReplayHotkey })}
+        />
+      </div>
+      <SettingToggle
+        label="Auto-open in editor on save"
+        description="Stored for the upcoming editor. Saving a replay does not open an editor yet."
+        checked={Boolean(values.autoOpenEditorOnSave ?? false)}
+        onChange={(autoOpenEditorOnSave) => void save({ ...values, autoOpenEditorOnSave })}
+      />
+      {status ? (
+        <p className={status === "Saved." ? "muted" : "danger-text"} role="status">
           {status}
         </p>
       ) : null}

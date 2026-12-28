@@ -1,0 +1,24 @@
+[package]
+name = "audio-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Audio Studio module: instant replay capture and WAV export"
+
+[dependencies]
+module-api = { workspace = true }
+audio-engine = { workspace = true }
+windows-utils-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+parking_lot = { workspace = true }
+hound = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+windows-utils-core = { workspace = true }

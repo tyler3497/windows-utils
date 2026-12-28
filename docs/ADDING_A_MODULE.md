@@ -36,6 +36,8 @@ members = [
     "crates/audio-switcher",
     "crates/youtube-service",
     "crates/youtube-player",
+    "crates/audio-engine",
+    "crates/audio-studio",
     "crates/clipboard-manager",
 ]
 

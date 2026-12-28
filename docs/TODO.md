@@ -65,6 +65,7 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] Dashboard favorites and recently used modules persisted in SQLite
 - [x] Runtime unwrap/expect audit, structured shutdown, and frontend listener cleanup
 - [x] README, architecture, releasing, and adding-a-module documentation
+- [x] Audio Studio Milestone 1: capture engine, rolling Instant Replay buffer, Save Replay hotkey
 - [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
 - [ ] Optional later: crash diagnostics UI and log export
 
