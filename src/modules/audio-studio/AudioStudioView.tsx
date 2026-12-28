@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AudioMixer } from "./AudioMixer";
 import { ClipEditor } from "./ClipEditor";
 import { Soundboard } from "./Soundboard";
 import { EmptyState } from "../../components/EmptyState";
@@ -41,7 +42,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<"replay" | "editor" | "soundboard">("replay");
+  const [tab, setTab] = useState<"replay" | "editor" | "soundboard" | "mixer">("replay");
   const [editorClipId, setEditorClipId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -142,7 +143,7 @@ export function AudioStudioView(_props: ModuleViewProps) {
     <div className="stack">
       <div className="page-header">
         <h1>Audio Studio</h1>
-        <p>Keep a rolling capture buffer, save instant replays, edit clips, and trigger a soundboard.</p>
+        <p>Keep a rolling capture buffer, save instant replays, edit clips, trigger a soundboard, and mix live microphone audio.</p>
       </div>
 
       <div className="mode-pills">
@@ -167,10 +168,18 @@ export function AudioStudioView(_props: ModuleViewProps) {
         >
           Soundboard
         </button>
+        <button
+          className={`btn ${tab === "mixer" ? "primary" : ""}`}
+          type="button"
+          onClick={() => setTab("mixer")}
+        >
+          Audio Mixer
+        </button>
       </div>
 
       {tab === "editor" ? <ClipEditor initialClipId={editorClipId} /> : null}
       {tab === "soundboard" ? <Soundboard /> : null}
+      {tab === "mixer" ? <AudioMixer /> : null}
 
       {tab === "replay" ? (
       <>

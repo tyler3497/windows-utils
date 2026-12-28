@@ -8,11 +8,14 @@ mod capture;
 mod devices;
 mod error;
 mod format;
+mod mixer;
 mod mock;
 mod playback;
 mod ring;
 mod sessions;
+mod sink;
 mod soundboard;
+mod spsc;
 mod types;
 
 #[cfg(windows)]
@@ -25,6 +28,12 @@ pub use format::{
     convert_packet, decode_to_f32, max_output_samples, mix_to_stereo, LinearResampler, SampleKind,
     SourceFormat, BYTES_PER_FRAME, CHANNELS, SAMPLE_RATE,
 };
+pub use mixer::{
+    convert_mic_packet, evaluate_feedback_guard, mixer_max_output_samples, soft_limit,
+    ChannelMeter, FeedbackGuard, MicConverter, MixerControls, MixerCore, MixerEngine, MixerMeters,
+    MixerShared, MixerSnapshot, MixerStatus, MonitorMode, CLIP_THRESHOLD, LIMITER_CEILING,
+    MIXER_BLOCK_FRAMES, MIXER_RAMP_FRAMES,
+};
 pub use mock::{fill_seconds, MockAudioEngine, MockDeviceMonitor};
 pub use playback::{
     MockPlaybackSink, PlaybackEngine, PlaybackSnapshot, PlaybackStatus, SharedPlayhead,
@@ -34,11 +43,15 @@ pub use ring::{
     MAX_DURATION_SECS, MIN_DURATION_SECS,
 };
 pub use sessions::SessionCatalog;
+pub use sink::{
+    MixedOutputTap, MixerSink, MixerSinkFormat, MockRenderSink, NullSink, SharedMockRenderSink,
+};
 pub use soundboard::{
     render_soundboard_frames, soft_clip, CachedClipPcm, OverlapMode, PlayVoiceRequest, SharedMixer,
     SoundboardEngine, SoundboardPlaybackSnapshot, SoundboardVoiceSnapshot, VoiceMixer,
     GAIN_RAMP_FRAMES, MAX_VOICES,
 };
+pub use spsc::SpscSampleRing;
 pub use types::{AudioApp, CaptureDevice, CaptureSource, DeviceChange, DeviceFlow};
 
 #[cfg(windows)]

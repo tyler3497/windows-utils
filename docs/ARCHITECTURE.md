@@ -41,7 +41,7 @@ UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherC
                                       |
                                       +--> audio-switcher --> AudioService
                                       +--> youtube-player --> AudioService + ProcessAudioRouter
-                                      +--> audio-studio --> audio-engine (WASAPI capture + ring buffer)
+                                      +--> audio-studio --> audio-engine (capture, soundboard, mixer)
 ```
 
 ## Settings persistence
@@ -161,6 +161,10 @@ The soundboard mixer lives in `crates/audio-engine` and plays pre-decoded 48 kHz
 
 Pages, buttons, and soundboard settings are stored in `audio-library.db` through an idempotent second migration that leaves existing clip rows untouched. Button and Stop All hotkeys register through the host shortcut registry, including conflict checks against Audio Switcher, Instant Replay, and other soundboard buttons. Missing clip files keep the button on the board and surface a missing-clip indicator.
 
+## Audio Studio Real-Time Mixer (Milestone 4)
+
+The mixer lives in `crates/audio-engine` and runs on dedicated background threads independently of the UI. A WASAPI capture thread converts the selected microphone to 48 kHz stereo `f32` and writes a lock-free ring. The mixer thread pulls those frames, pulls soundboard audio through the Milestone 3 render API, applies independent mic / soundboard / master volume and mute with gain ramps, meters peak and RMS, detects clipping, and optionally soft-limits the master bus. Mixed frames are published through a downstream `MixedOutputTap` so Milestone 5 can attach a virtual microphone without rewriting the mixer. Optional local monitoring renders to a selected physical output. Soundboard direct playback pauses while the mixer is running so clips do not double-play. Monitoring the live microphone warns about feedback, and matching virtual-cable loops are blocked. Mixer settings persist in `audio-library.db` through an idempotent third migration. Capture and render never change the Windows default devices.
+
 ## GitHub Releases updater (Phase 4)
 
 The host checks GitHub Releases through `tauri-plugin-updater`:
@@ -211,6 +215,11 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `get_audio_waveform` | Multi-resolution peaks for the visible timeline |
 | `play_audio_preview` / `pause_audio_preview` / `stop_audio_preview` / `seek_audio_preview` | Preview transport |
 | `set_audio_preview_selection` / `preview_audio_selection` | Selection preview |
+| `get_audio_mixer_state` | Mixer status, controls, meters, devices, and feedback warning |
+| `start_audio_mixer` / `stop_audio_mixer` | Start or stop the real-time mixer |
+| `update_audio_mixer_controls` | Persist and apply mixer volumes, mutes, limiter, devices, and monitoring |
+| `clear_audio_mixer_clips` | Reset sticky clip indicators |
+| `refresh_audio_mixer_devices` | Re-enumerate mixer input and monitor devices |
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |
@@ -222,7 +231,7 @@ Backend module init and shutdown run inside `catch_unwind`. IPC commands return 
 On process exit the host:
 
 1. Clears YouTube per-process audio routing and stops the binding refresh loop
-2. Stops Audio Studio capture and worker threads
+2. Stops Audio Studio capture, mixer, soundboard, preview, and worker threads
 3. Unregisters the Core Audio `IMMNotificationClient` and joins the monitor thread
 4. Shuts down initialized modules
 5. Checkpoints the SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`)

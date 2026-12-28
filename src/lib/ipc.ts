@@ -17,6 +17,11 @@ import {
   type SoundboardState,
   type WaveformView,
   DEFAULT_SOUNDBOARD_SETTINGS,
+  DEFAULT_AUDIO_MIXER_CONTROLS,
+  EMPTY_AUDIO_MIXER_METERS,
+  type AudioMixerControls,
+  type AudioMixerMeters,
+  type AudioMixerState,
   type AudioSwitcherSettings,
   type AudioSwitcherState,
   type DeviceSlot,
@@ -948,6 +953,13 @@ export async function previewAudioSelection(): Promise<PlaybackSnapshot> {
 }
 
 const previewSoundboardListeners = new Set<(state: SoundboardState) => void>();
+const previewMixerListeners = new Set<(state: AudioMixerState) => void>();
+const previewMixerMeterListeners = new Set<(meters: AudioMixerMeters) => void>();
+let previewMixerStatus: AudioMixerState["status"] = "stopped";
+let previewMixerControls: AudioMixerControls = { ...DEFAULT_AUDIO_MIXER_CONTROLS };
+let previewMixerMeters: AudioMixerMeters = { ...EMPTY_AUDIO_MIXER_METERS };
+let previewMixerNotice: string | null = null;
+let previewMixerTimer: number | null = null;
 const previewSoundboardPlaybackListeners = new Set<(state: SoundboardPlaybackSnapshot) => void>();
 let previewSoundboardPages: SoundboardState["pages"] = [{ id: "preview-page", name: "Main", sortOrder: 0 }];
 let previewSoundboardButtons: SoundboardState["buttons"] = [];
@@ -1235,6 +1247,198 @@ export async function stopAllSoundboard(): Promise<SoundboardState> {
     return emitPreviewSoundboard();
   }
   return call<SoundboardState>("stop_all_soundboard");
+}
+
+function previewMixerFeedback(): AudioMixerState["feedback"] {
+  if (!previewMixerControls.monitorEnabled) {
+    return { blocked: false, warning: null };
+  }
+  if (previewMixerControls.monitorMode === "fullMix" && !previewMixerControls.micMuted) {
+    return {
+      blocked: false,
+      warning:
+        "Monitoring the live microphone to a physical output can cause feedback. Use headphones, mute the mic, or switch monitoring to Soundboard Only.",
+    };
+  }
+  return { blocked: false, warning: null };
+}
+
+function previewMixerState(): AudioMixerState {
+  return {
+    status: previewMixerStatus,
+    controls: { ...previewMixerControls },
+    meters: {
+      mic: { ...previewMixerMeters.mic },
+      soundboard: { ...previewMixerMeters.soundboard },
+      master: { ...previewMixerMeters.master },
+    },
+    feedback: previewMixerFeedback(),
+    captureDevices: [
+      {
+        id: "preview-mic",
+        name: "Preview Microphone",
+        flow: "capture",
+        isDefault: true,
+        isAvailable: true,
+      },
+    ],
+    renderDevices: previewDevices.map((device) => ({
+      id: device.id,
+      name: device.name,
+      flow: "render" as const,
+      isDefault: device.isDefault,
+      isAvailable: device.isAvailable,
+    })),
+    lastError: null,
+    lastNotice: previewMixerNotice,
+  };
+}
+
+function emitPreviewMixer(state: AudioMixerState = previewMixerState()) {
+  for (const listener of previewMixerListeners) {
+    listener(state);
+  }
+  return state;
+}
+
+function startPreviewMixerTimer() {
+  if (previewMixerTimer != null) {
+    return;
+  }
+  previewMixerTimer = window.setInterval(() => {
+    if (previewMixerStatus !== "running") {
+      return;
+    }
+    const wobble = 0.15 + Math.random() * 0.25;
+    previewMixerMeters = {
+      mic: {
+        peak: previewMixerControls.micMuted ? 0 : wobble * previewMixerControls.micVolume,
+        rms: previewMixerControls.micMuted ? 0 : wobble * 0.6 * previewMixerControls.micVolume,
+        clipped: false,
+      },
+      soundboard: {
+        peak: previewMixerControls.soundboardMuted
+          ? 0
+          : wobble * 0.8 * previewMixerControls.soundboardVolume,
+        rms: previewMixerControls.soundboardMuted
+          ? 0
+          : wobble * 0.4 * previewMixerControls.soundboardVolume,
+        clipped: false,
+      },
+      master: {
+        peak: previewMixerControls.masterMuted ? 0 : wobble * previewMixerControls.masterVolume,
+        rms: previewMixerControls.masterMuted ? 0 : wobble * 0.5 * previewMixerControls.masterVolume,
+        clipped: false,
+      },
+    };
+    for (const listener of previewMixerMeterListeners) {
+      listener(previewMixerMeters);
+    }
+  }, 33);
+}
+
+function stopPreviewMixerTimer() {
+  if (previewMixerTimer != null) {
+    window.clearInterval(previewMixerTimer);
+    previewMixerTimer = null;
+  }
+  previewMixerMeters = { ...EMPTY_AUDIO_MIXER_METERS };
+}
+
+export async function getAudioMixerState(): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    return previewMixerState();
+  }
+  return call<AudioMixerState>("get_audio_mixer_state");
+}
+
+export async function startAudioMixer(): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    previewMixerStatus = "running";
+    previewMixerNotice = "Mixer started.";
+    startPreviewMixerTimer();
+    return emitPreviewMixer();
+  }
+  return call<AudioMixerState>("start_audio_mixer");
+}
+
+export async function stopAudioMixer(): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    previewMixerStatus = "stopped";
+    previewMixerNotice = "Mixer stopped.";
+    stopPreviewMixerTimer();
+    return emitPreviewMixer();
+  }
+  return call<AudioMixerState>("stop_audio_mixer");
+}
+
+export async function updateAudioMixerControls(
+  controls: AudioMixerControls,
+): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    previewMixerControls = { ...controls };
+    previewMixerNotice = "Mixer settings saved.";
+    return emitPreviewMixer();
+  }
+  return call<AudioMixerState>("update_audio_mixer_controls", { controls });
+}
+
+export async function clearAudioMixerClips(): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    previewMixerMeters = {
+      mic: { ...previewMixerMeters.mic, clipped: false },
+      soundboard: { ...previewMixerMeters.soundboard, clipped: false },
+      master: { ...previewMixerMeters.master, clipped: false },
+    };
+    return emitPreviewMixer();
+  }
+  return call<AudioMixerState>("clear_audio_mixer_clips");
+}
+
+export async function refreshAudioMixerDevices(): Promise<AudioMixerState> {
+  if (!isTauriRuntime()) {
+    return emitPreviewMixer();
+  }
+  return call<AudioMixerState>("refresh_audio_mixer_devices");
+}
+
+export async function subscribeAudioMixer(
+  onChange: (state: AudioMixerState) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewMixerListeners.add(onChange);
+    return () => {
+      previewMixerListeners.delete(onChange);
+    };
+  }
+  return listen<AudioMixerState>("audio-studio://mixer", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeAudioMixerMeters(
+  onChange: (meters: AudioMixerMeters) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    previewMixerMeterListeners.add(onChange);
+    return () => {
+      previewMixerMeterListeners.delete(onChange);
+    };
+  }
+  return listen<AudioMixerMeters>("audio-studio://mixer-meters", (event) => {
+    onChange(event.payload);
+  });
+}
+
+export async function subscribeAudioMixerStatus(
+  onChange: (status: string) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => undefined;
+  }
+  return listen<string>("audio-studio://mixer-status", (event) => {
+    onChange(event.payload);
+  });
 }
 
 export async function subscribeSoundboard(

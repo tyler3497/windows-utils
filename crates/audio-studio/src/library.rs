@@ -86,6 +86,32 @@ const MIGRATIONS: &[(u32, &str)] = &[
     VALUES (1, 1.0, 'allowOverlap', NULL, NULL);
     "#,
     ),
+    (
+        3,
+        r#"
+    CREATE TABLE IF NOT EXISTS mixer_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        mic_device_id TEXT,
+        mic_volume REAL NOT NULL DEFAULT 1.0,
+        mic_muted INTEGER NOT NULL DEFAULT 0,
+        soundboard_volume REAL NOT NULL DEFAULT 1.0,
+        soundboard_muted INTEGER NOT NULL DEFAULT 0,
+        master_volume REAL NOT NULL DEFAULT 1.0,
+        master_muted INTEGER NOT NULL DEFAULT 0,
+        limiter_enabled INTEGER NOT NULL DEFAULT 1,
+        monitor_enabled INTEGER NOT NULL DEFAULT 0,
+        monitor_device_id TEXT,
+        monitor_mode TEXT NOT NULL DEFAULT 'soundboardOnly',
+        monitor_volume REAL NOT NULL DEFAULT 1.0
+    );
+
+    INSERT OR IGNORE INTO mixer_settings (
+        id, mic_device_id, mic_volume, mic_muted, soundboard_volume, soundboard_muted,
+        master_volume, master_muted, limiter_enabled, monitor_enabled, monitor_device_id,
+        monitor_mode, monitor_volume
+    ) VALUES (1, NULL, 1.0, 0, 1.0, 0, 1.0, 0, 1, 0, NULL, 'soundboardOnly', 1.0);
+    "#,
+    ),
 ];
 
 /// Persisted clip metadata plus computed missing-file status.
@@ -200,6 +226,7 @@ impl ClipLibrary {
         }
         drop(conn);
         self.ensure_soundboard_defaults()?;
+        self.ensure_mixer_defaults()?;
         Ok(())
     }
 
@@ -344,6 +371,91 @@ impl ClipLibrary {
         conn.execute("DELETE FROM clips WHERE id = ?1", params![id])
             .map_err(sqlite_err)?;
         Ok(clip)
+    }
+
+    pub fn mixer_settings(&self) -> StudioResult<audio_engine::MixerControls> {
+        self.ensure_mixer_defaults()?;
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT mic_device_id, mic_volume, mic_muted, soundboard_volume, soundboard_muted,
+                    master_volume, master_muted, limiter_enabled, monitor_enabled, monitor_device_id,
+                    monitor_mode, monitor_volume
+             FROM mixer_settings WHERE id = 1",
+            [],
+            |row| {
+                Ok(audio_engine::MixerControls {
+                    mic_device_id: row.get(0)?,
+                    mic_volume: row.get::<_, f64>(1)? as f32,
+                    mic_muted: row.get::<_, i64>(2)? != 0,
+                    soundboard_volume: row.get::<_, f64>(3)? as f32,
+                    soundboard_muted: row.get::<_, i64>(4)? != 0,
+                    master_volume: row.get::<_, f64>(5)? as f32,
+                    master_muted: row.get::<_, i64>(6)? != 0,
+                    limiter_enabled: row.get::<_, i64>(7)? != 0,
+                    monitor_enabled: row.get::<_, i64>(8)? != 0,
+                    monitor_device_id: row.get(9)?,
+                    monitor_mode: row.get(10)?,
+                    monitor_volume: row.get::<_, f64>(11)? as f32,
+                }
+                .sanitized())
+            },
+        )
+        .map_err(sqlite_err)
+    }
+
+    pub fn save_mixer_settings(&self, settings: &audio_engine::MixerControls) -> StudioResult<()> {
+        let settings = settings.clone().sanitized();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO mixer_settings (
+                id, mic_device_id, mic_volume, mic_muted, soundboard_volume, soundboard_muted,
+                master_volume, master_muted, limiter_enabled, monitor_enabled, monitor_device_id,
+                monitor_mode, monitor_volume
+             ) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT(id) DO UPDATE SET
+                mic_device_id = excluded.mic_device_id,
+                mic_volume = excluded.mic_volume,
+                mic_muted = excluded.mic_muted,
+                soundboard_volume = excluded.soundboard_volume,
+                soundboard_muted = excluded.soundboard_muted,
+                master_volume = excluded.master_volume,
+                master_muted = excluded.master_muted,
+                limiter_enabled = excluded.limiter_enabled,
+                monitor_enabled = excluded.monitor_enabled,
+                monitor_device_id = excluded.monitor_device_id,
+                monitor_mode = excluded.monitor_mode,
+                monitor_volume = excluded.monitor_volume",
+            params![
+                settings.mic_device_id,
+                settings.mic_volume as f64,
+                i64::from(settings.mic_muted),
+                settings.soundboard_volume as f64,
+                i64::from(settings.soundboard_muted),
+                settings.master_volume as f64,
+                i64::from(settings.master_muted),
+                i64::from(settings.limiter_enabled),
+                i64::from(settings.monitor_enabled),
+                settings.monitor_device_id,
+                settings.monitor_mode,
+                settings.monitor_volume as f64,
+            ],
+        )
+        .map_err(sqlite_err)?;
+        Ok(())
+    }
+
+    fn ensure_mixer_defaults(&self) -> StudioResult<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR IGNORE INTO mixer_settings (
+                id, mic_device_id, mic_volume, mic_muted, soundboard_volume, soundboard_muted,
+                master_volume, master_muted, limiter_enabled, monitor_enabled, monitor_device_id,
+                monitor_mode, monitor_volume
+             ) VALUES (1, NULL, 1.0, 0, 1.0, 0, 1.0, 0, 1, 0, NULL, 'soundboardOnly', 1.0)",
+            [],
+        )
+        .map_err(sqlite_err)?;
+        Ok(())
     }
 
     pub fn original_in_use(&self, original_path: &str, except_id: &str) -> StudioResult<bool> {
@@ -887,5 +999,50 @@ mod tests {
         library.delete(&clip_id).unwrap();
         let remaining = library.list_soundboard_buttons(None).unwrap();
         assert_eq!(remaining.len(), 1, "buttons survive clip deletion");
+    }
+
+    #[test]
+    fn migration_three_preserves_library_and_persists_mixer() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("audio-library.db");
+        let wav = dir.path().join("clip.wav");
+        let clip_id;
+        {
+            let library = ClipLibrary::open(&db_path).unwrap();
+            let clip = sample_clip(&wav);
+            clip_id = clip.id.clone();
+            library.insert(&clip).unwrap();
+            let mut mixer = library.mixer_settings().unwrap();
+            mixer.mic_volume = 0.7;
+            mixer.mic_muted = true;
+            mixer.soundboard_volume = 0.4;
+            mixer.master_muted = true;
+            mixer.limiter_enabled = false;
+            mixer.monitor_enabled = true;
+            mixer.monitor_mode = "fullMix".into();
+            mixer.monitor_volume = 0.55;
+            mixer.mic_device_id = Some("mic-1".into());
+            mixer.monitor_device_id = Some("out-1".into());
+            library.save_mixer_settings(&mixer).unwrap();
+            library.flush().unwrap();
+        }
+
+        let library = ClipLibrary::open(&db_path).unwrap();
+        assert_eq!(library.get(&clip_id).unwrap().name, "clip");
+        assert_eq!(library.list_soundboard_pages().unwrap().len(), 1);
+        let mixer = library.mixer_settings().unwrap();
+        assert!((mixer.mic_volume - 0.7).abs() < f32::EPSILON);
+        assert!(mixer.mic_muted);
+        assert!((mixer.soundboard_volume - 0.4).abs() < f32::EPSILON);
+        assert!(mixer.master_muted);
+        assert!(!mixer.limiter_enabled);
+        assert!(mixer.monitor_enabled);
+        assert_eq!(mixer.monitor_mode, "fullMix");
+        assert!((mixer.monitor_volume - 0.55).abs() < 0.001);
+        assert_eq!(mixer.mic_device_id.as_deref(), Some("mic-1"));
+        assert_eq!(mixer.monitor_device_id.as_deref(), Some("out-1"));
+        library.save_mixer_settings(&mixer).unwrap();
+        let again = library.mixer_settings().unwrap();
+        assert_eq!(again, mixer);
     }
 }

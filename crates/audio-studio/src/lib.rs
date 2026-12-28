@@ -10,6 +10,7 @@ mod edit;
 mod encode;
 mod engine;
 mod library;
+mod mixer;
 mod paths;
 mod peaks;
 mod settings;
@@ -26,6 +27,7 @@ pub use engine::{
     StudioResult, WaveformView,
 };
 pub use library::{ClipLibrary, ClipRecord};
+pub use mixer::AudioMixerState;
 pub use paths::AudioPaths;
 pub use peaks::{compute_peaks, WaveformPeaks};
 pub use settings::AudioStudioSettings;
@@ -72,7 +74,7 @@ impl UtilityModule for AudioStudioModule {
     }
 
     fn description(&self) -> &'static str {
-        "Capture system, application, or microphone audio, save instant replays, edit clips, and play a soundboard."
+        "Capture system, application, or microphone audio, save instant replays, edit clips, play a soundboard, and mix live microphone audio."
     }
 
     fn icon(&self) -> &'static str {
@@ -265,6 +267,38 @@ mod tests {
         assert!(missing.buttons[0].missing);
         let err = controller.play_soundboard_button(&button_id).unwrap_err();
         assert!(err.to_string().contains("missing"));
+        controller.shutdown();
+    }
+
+    #[test]
+    fn mixer_starts_stops_and_persists_controls() {
+        let (controller, _) = controller();
+        let initial = controller.mixer_state().unwrap();
+        assert_eq!(initial.status, "stopped");
+        assert!((initial.controls.mic_volume - 1.0).abs() < f32::EPSILON);
+
+        let started = controller.start_mixer().unwrap();
+        assert_eq!(started.status, "running");
+        assert!(!controller.soundboard.direct_output_enabled());
+
+        let mut controls = started.controls.clone();
+        controls.mic_volume = 0.6;
+        controls.soundboard_muted = true;
+        controls.limiter_enabled = false;
+        controls.monitor_mode = "fullMix".into();
+        let updated = controller.update_mixer_controls(controls).unwrap();
+        assert!((updated.controls.mic_volume - 0.6).abs() < f32::EPSILON);
+        assert!(updated.controls.soundboard_muted);
+        assert!(!updated.controls.limiter_enabled);
+
+        controller.clear_mixer_clips().unwrap();
+        let stopped = controller.stop_mixer().unwrap();
+        assert_eq!(stopped.status, "stopped");
+        assert!(controller.soundboard.direct_output_enabled());
+
+        let reloaded = controller.library().mixer_settings().unwrap();
+        assert!((reloaded.mic_volume - 0.6).abs() < f32::EPSILON);
+        assert!(reloaded.soundboard_muted);
         controller.shutdown();
     }
 

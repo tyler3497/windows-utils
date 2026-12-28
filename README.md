@@ -11,7 +11,7 @@ The hub ships three isolated modules today: an audio output switcher, a YouTube 
 - Dashboard favorites, recently used modules, Audio Switcher quick controls, and update status
 - Audio Switcher: enumerate playback devices, toggle Device A / Device B, global shortcut, tray menu, and fallback when a device disconnects
 - YouTube Player: official IFrame playback with independent per-process output routing
-- Audio Studio: Instant Replay capture from system output, a single application, or a microphone, with a global Save Replay hotkey, clip library, non-destructive editor, and polyphonic soundboard
+- Audio Studio: Instant Replay capture from system output, a single application, or a microphone, with a global Save Replay hotkey, clip library, non-destructive editor, polyphonic soundboard, and real-time microphone mixer
 - System tray, minimize-to-tray, start minimized, and launch at Windows startup
 - Signed GitHub Releases updater with stable and preview channels
 - Module isolation: a failed backend module or frontend view does not take down the rest of the hub
@@ -29,8 +29,8 @@ windows-utils/
     audio-switcher/         Module 1: audio device switcher
     youtube-service/        YouTube URL parsing + ProcessAudioRouter mock and Windows backend
     youtube-player/         Module 2: YouTube player with independent output routing
-    audio-engine/           WASAPI capture and playback, rolling buffer, soundboard mixer, format conversion
-    audio-studio/           Module 3: Audio Studio Instant Replay, clip library, editor, and soundboard
+    audio-engine/           WASAPI capture and playback, rolling buffer, soundboard, mixer, format conversion
+    audio-studio/           Module 3: Audio Studio Instant Replay, clip library, editor, soundboard, and mixer
   docs/
     ARCHITECTURE.md
     ADDING_A_MODULE.md

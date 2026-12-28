@@ -517,20 +517,29 @@ impl SharedMixer {
     /// Non-blocking mix used by the real-time WASAPI thread. If a lock is
     /// contended, the block is filled with silence rather than waiting.
     pub fn try_render_block(&self, dst: &mut [f32]) {
+        if self.try_render_frames(dst) {
+            if let Some(mixer) = self.mixer.try_lock() {
+                if let Some(mut snapshot) = self.snapshot.try_lock() {
+                    *snapshot = mixer.snapshot();
+                }
+            }
+        }
+    }
+
+    /// Real-time pull used by the Milestone 4 mixer. Does not allocate a snapshot.
+    pub fn try_render_frames(&self, dst: &mut [f32]) -> bool {
         if let Some(mut commands) = self.commands.try_lock() {
             if let Some(mut mixer) = self.mixer.try_lock() {
                 while let Some(command) = commands.pop_front() {
                     mixer.apply(command);
                 }
                 mixer.render(dst);
-                if let Some(mut snapshot) = self.snapshot.try_lock() {
-                    *snapshot = mixer.snapshot();
-                }
                 self.generation.fetch_add(1, Ordering::Release);
-                return;
+                return true;
             }
         }
         dst.fill(0.0);
+        false
     }
 
     fn drain_commands(&self) {
@@ -590,6 +599,8 @@ pub struct SoundboardEngine {
     last_error: Mutex<Option<String>>,
     started: AtomicBool,
     device_generation: AtomicU32,
+    /// When false, the mixer pulls frames and this engine must not open WASAPI.
+    direct_output: AtomicBool,
 }
 
 impl SoundboardEngine {
@@ -621,7 +632,28 @@ impl SoundboardEngine {
             last_error: Mutex::new(None),
             started: AtomicBool::new(false),
             device_generation: AtomicU32::new(0),
+            direct_output: AtomicBool::new(true),
         }
+    }
+
+    /// Disable local WASAPI playback so the mixer can pull frames without doubling.
+    pub fn set_direct_output_enabled(&self, enabled: bool) -> EngineResult<()> {
+        let previous = self.direct_output.swap(enabled, Ordering::AcqRel);
+        if previous == enabled {
+            return Ok(());
+        }
+        if enabled {
+            if self.started.load(Ordering::Acquire) {
+                self.start_stream()?;
+            }
+        } else {
+            self.stop_stream();
+        }
+        Ok(())
+    }
+
+    pub fn direct_output_enabled(&self) -> bool {
+        self.direct_output.load(Ordering::Acquire)
     }
 
     pub fn mock_sink(&self) -> Option<Arc<MockPlaybackSink>> {
@@ -776,6 +808,11 @@ impl SoundboardEngine {
     }
 
     fn ensure_stream(&self) -> EngineResult<()> {
+        if !self.direct_output.load(Ordering::Acquire) {
+            self.started.store(true, Ordering::Release);
+            self.ensure_watcher();
+            return Ok(());
+        }
         if self.active.lock().is_some() {
             return Ok(());
         }
@@ -788,6 +825,10 @@ impl SoundboardEngine {
     }
 
     fn start_stream(&self) -> EngineResult<()> {
+        if !self.direct_output.load(Ordering::Acquire) {
+            self.started.store(true, Ordering::Release);
+            return Ok(());
+        }
         self.stop_stream();
         let stop = Arc::new(AtomicBool::new(false));
         let shared = self.shared.clone();
@@ -893,7 +934,7 @@ fn frames_to_seconds(frames: u64) -> f32 {
 
 /// Mix a rendered stereo block. Exposed so Milestone 4 can reuse the same pull path.
 pub fn render_soundboard_frames(shared: &SharedMixer, dst: &mut [f32]) {
-    shared.try_render_block(dst);
+    let _ = shared.try_render_frames(dst);
 }
 
 #[cfg(test)]
