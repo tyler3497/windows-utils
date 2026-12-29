@@ -99,7 +99,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     |err| std::io::Error::other(format!("failed to start Audio Studio: {err}")),
                 )?,
             );
-            audio_studio.start_virtual_mic_device_monitor();
             if audio_studio
                 .library()
                 .compact_soundboard_window()
@@ -151,17 +150,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             audio_studio.set_soundboard_callback(move |snapshot| {
                 let _ = soundboard_app.emit("audio-studio://soundboard-playback", snapshot);
             });
-            let mixer_app = app.handle().clone();
-            audio_studio.set_mixer_callback(move |meters, snapshot| {
-                let _ = mixer_app.emit("audio-studio://mixer-meters", meters);
-                let _ = mixer_app.emit("audio-studio://mixer-status", snapshot.status);
-            });
-            let virtual_mic_app = app.handle().clone();
-            audio_studio.set_virtual_mic_callback(move |meter, snapshot| {
-                let _ = virtual_mic_app.emit("audio-studio://virtual-mic-meter", meter);
-                let _ = virtual_mic_app.emit("audio-studio://virtual-mic-status", snapshot.status);
-            });
-
             spawn_audio_event_forwarder(
                 app.handle().clone(),
                 audio,
@@ -249,6 +237,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::import_audio_clip,
             commands::update_audio_clip_meta,
             commands::update_audio_clip_recipe,
+            commands::trim_audio_clip_to_selection,
+            commands::cut_audio_clip_selection,
             commands::save_audio_clip,
             commands::save_audio_clip_as,
             commands::split_audio_clip,
@@ -281,16 +271,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             commands::restart_soundboard_button,
             commands::set_soundboard_button_loop,
             commands::stop_all_soundboard,
-            commands::get_audio_mixer_state,
-            commands::start_audio_mixer,
-            commands::stop_audio_mixer,
-            commands::update_audio_mixer_controls,
-            commands::clear_audio_mixer_clips,
-            commands::refresh_audio_mixer_devices,
-            commands::get_audio_virtual_mic_state,
-            commands::update_audio_virtual_mic_settings,
-            commands::reconnect_audio_virtual_mic,
-            commands::refresh_audio_virtual_mic_devices,
             commands::normalize_audio_clip_gain,
             commands::cancel_audio_clip_render,
             commands::get_audio_settings_overview,

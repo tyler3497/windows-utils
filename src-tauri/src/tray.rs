@@ -15,8 +15,7 @@ const MENU_DEVICE_A: &str = "select-device-a";
 const MENU_DEVICE_B: &str = "select-device-b";
 const MENU_SAVE_REPLAY: &str = "save-replay";
 const MENU_TOGGLE_CAPTURE: &str = "toggle-capture";
-const MENU_TOGGLE_MIXER: &str = "toggle-mixer";
-const MENU_TOGGLE_VIRTUAL_MIC: &str = "toggle-virtual-mic";
+const MENU_TOGGLE_MONITOR: &str = "toggle-soundboard-monitor";
 const MENU_STOP_ALL: &str = "stop-all-soundboard";
 const MENU_COMPACT: &str = "compact-soundboard";
 const MENU_OPEN: &str = "open-app";
@@ -40,8 +39,7 @@ pub fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             MENU_DEVICE_B => select_slot(app, Slot::B),
             MENU_SAVE_REPLAY => save_replay_from_tray(app),
             MENU_TOGGLE_CAPTURE => toggle_capture_from_tray(app),
-            MENU_TOGGLE_MIXER => toggle_mixer_from_tray(app),
-            MENU_TOGGLE_VIRTUAL_MIC => toggle_virtual_mic_from_tray(app),
+            MENU_TOGGLE_MONITOR => toggle_monitor_from_tray(app),
             MENU_STOP_ALL => stop_all_from_tray(app),
             MENU_COMPACT => toggle_compact_from_tray(app),
             MENU_OPEN => show_main_window(app),
@@ -180,15 +178,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             snapshot.capture_status == "capturing" || snapshot.capture_status == "paused"
         })
         .unwrap_or(false);
-    let mixer_running = studio
+    let monitor_enabled = studio
         .as_ref()
-        .and_then(|state| state.audio_studio.mixer_state().ok())
-        .map(|mixer| mixer.status == "running")
-        .unwrap_or(false);
-    let virtual_mic_enabled = studio
-        .as_ref()
-        .and_then(|state| state.audio_studio.library().virtual_mic_settings().ok())
-        .map(|settings| settings.enabled)
+        .and_then(|state| state.audio_studio.library().soundboard_settings().ok())
+        .map(|settings| settings.monitor_enabled)
         .unwrap_or(false);
     let compact_open = compact::compact_is_open(app);
 
@@ -210,24 +203,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         None::<&str>,
     )?;
-    let toggle_mixer = MenuItem::with_id(
+    let toggle_monitor = MenuItem::with_id(
         app,
-        MENU_TOGGLE_MIXER,
-        if mixer_running {
-            "Stop Mixer"
+        MENU_TOGGLE_MONITOR,
+        if monitor_enabled {
+            "Disable Soundboard Monitor"
         } else {
-            "Start Mixer"
-        },
-        true,
-        None::<&str>,
-    )?;
-    let toggle_virtual_mic = MenuItem::with_id(
-        app,
-        MENU_TOGGLE_VIRTUAL_MIC,
-        if virtual_mic_enabled {
-            "Disable Virtual Mic"
-        } else {
-            "Enable Virtual Mic"
+            "Enable Soundboard Monitor"
         },
         true,
         None::<&str>,
@@ -264,8 +246,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &separator,
             &save_replay,
             &toggle_capture,
-            &toggle_mixer,
-            &toggle_virtual_mic,
+            &toggle_monitor,
             &stop_all,
             &compact_item,
             &studio_separator,
@@ -312,46 +293,15 @@ fn toggle_capture_from_tray(app: &AppHandle) {
     refresh_tray(app);
 }
 
-fn toggle_mixer_from_tray(app: &AppHandle) {
+fn toggle_monitor_from_tray(app: &AppHandle) {
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
-    let running = state
-        .audio_studio
-        .mixer_state()
-        .map(|mixer| mixer.status == "running")
-        .unwrap_or(false);
-    let result = if running {
-        state.audio_studio.stop_mixer()
-    } else {
-        state.audio_studio.start_mixer()
-    };
-    match result {
-        Ok(mixer) => {
-            let _ = app.emit("audio-studio://mixer", mixer);
+    match state.audio_studio.toggle_soundboard_monitor() {
+        Ok(board) => {
+            let _ = app.emit("audio-studio://soundboard", board);
         }
-        Err(err) => warn!(error = %err, "tray mixer toggle failed"),
-    }
-    refresh_tray(app);
-}
-
-fn toggle_virtual_mic_from_tray(app: &AppHandle) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
-    let mut settings = match state.audio_studio.library().virtual_mic_settings() {
-        Ok(settings) => settings,
-        Err(err) => {
-            warn!(error = %err, "tray could not read virtual mic settings");
-            return;
-        }
-    };
-    settings.enabled = !settings.enabled;
-    match state.audio_studio.update_virtual_mic_settings(settings) {
-        Ok(virtual_mic) => {
-            let _ = app.emit("audio-studio://virtual-mic", virtual_mic);
-        }
-        Err(err) => warn!(error = %err, "tray virtual mic toggle failed"),
+        Err(err) => warn!(error = %err, "tray soundboard monitor toggle failed"),
     }
     refresh_tray(app);
 }

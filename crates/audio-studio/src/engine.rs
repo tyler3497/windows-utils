@@ -7,8 +7,7 @@ use std::thread;
 
 use audio_engine::{
     list_audio_apps, list_devices, AudioApp, CaptureDevice, CaptureEngine, CaptureSource,
-    CaptureStatus, DeviceFlow, MixerEngine, PlaybackEngine, PlaybackSnapshot, SoundboardEngine,
-    VirtualMicEngine,
+    CaptureStatus, DeviceFlow, PlaybackEngine, PlaybackSnapshot, SoundboardEngine,
 };
 use chrono::Utc;
 use module_api::ModuleSettingsStore;
@@ -19,8 +18,8 @@ use windows_utils_core::{EventBus, HubEvent};
 
 use crate::decode::decode_file;
 use crate::edit::{
-    peak_normalize_gain, render_recipe_cancellable, rendered_duration_seconds, split_recipes,
-    EditRecipe,
+    peak_normalize_gain, render_recipe_cancellable, rendered_duration_seconds,
+    rendered_seconds_to_original, split_recipes, EditRecipe,
 };
 use crate::encode::{write_ogg, write_wav};
 use crate::library::{
@@ -102,8 +101,6 @@ pub struct AudioStudioController {
     engine: CaptureEngine,
     playback: PlaybackEngine,
     pub(crate) soundboard: SoundboardEngine,
-    pub(crate) mixer: MixerEngine,
-    pub(crate) virtual_mic: VirtualMicEngine,
     pub(crate) library: ClipLibrary,
     paths: AudioPaths,
     settings_store: Arc<dyn ModuleSettingsStore>,
@@ -120,10 +117,9 @@ pub struct AudioStudioController {
     shortcut_registered: Mutex<bool>,
     shortcut_error: Mutex<Option<String>>,
     pub(crate) stop_all_hotkey_error: Mutex<Option<String>>,
+    pub(crate) monitor_hotkey_error: Mutex<Option<String>>,
     pub(crate) button_hotkey_errors: Mutex<HashMap<String, String>>,
     pub(crate) use_mock: bool,
-    device_monitor_stop: Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
-    device_monitor_join: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl AudioStudioController {
@@ -169,35 +165,10 @@ impl AudioStudioController {
         } else {
             SoundboardEngine::new()?
         };
-        let mixer = if use_mock {
-            MixerEngine::mock(soundboard.shared())
-        } else {
-            MixerEngine::new(soundboard.shared())?
-        };
-        let virtual_mic = if use_mock {
-            VirtualMicEngine::mock(mixer.shared())
-        } else {
-            VirtualMicEngine::new(mixer.shared())?
-        };
-        if use_mock {
-            let mock = audio_engine::MockAudioEngine::new();
-            virtual_mic.set_mock_devices(
-                mock.list_devices(DeviceFlow::Render)
-                    .into_iter()
-                    .map(|device| audio_engine::EndpointDescriptor::from_device(&device, None))
-                    .collect(),
-                mock.list_devices(DeviceFlow::Capture)
-                    .into_iter()
-                    .map(|device| audio_engine::EndpointDescriptor::from_device(&device, None))
-                    .collect(),
-            );
-        }
         let controller = Self {
             engine,
             playback,
             soundboard,
-            mixer,
-            virtual_mic,
             library,
             paths,
             settings_store,
@@ -214,19 +185,12 @@ impl AudioStudioController {
             shortcut_registered: Mutex::new(false),
             shortcut_error: Mutex::new(None),
             stop_all_hotkey_error: Mutex::new(None),
+            monitor_hotkey_error: Mutex::new(None),
             button_hotkey_errors: Mutex::new(HashMap::new()),
             use_mock,
-            device_monitor_stop: Mutex::new(None),
-            device_monitor_join: Mutex::new(None),
         };
         controller.apply_persisted_soundboard_settings()?;
-        controller.apply_persisted_mixer_settings()?;
-        controller.apply_persisted_virtual_mic_settings()?;
         Ok(controller)
-    }
-
-    pub fn start_virtual_mic_device_monitor(self: &std::sync::Arc<Self>) {
-        self.start_virtual_mic_device_monitor_inner();
     }
 
     pub fn load_settings(&self) -> StudioResult<AudioStudioSettings> {
@@ -576,6 +540,30 @@ impl AudioStudioController {
         self.editor_state(None, None)
     }
 
+    pub fn trim_clip_to_selection(
+        &self,
+        id: &str,
+        start_seconds: f32,
+        end_seconds: f32,
+    ) -> StudioResult<ClipEditorState> {
+        let clip = self.library.get(id)?;
+        let mut recipe = clip.edit_recipe.clone();
+        recipe.trim_to_selection(start_seconds, end_seconds, clip.duration_seconds);
+        self.update_recipe(id, recipe)
+    }
+
+    pub fn cut_clip_selection(
+        &self,
+        id: &str,
+        start_seconds: f32,
+        end_seconds: f32,
+    ) -> StudioResult<ClipEditorState> {
+        let clip = self.library.get(id)?;
+        let mut recipe = clip.edit_recipe.clone();
+        recipe.cut_selection(start_seconds, end_seconds, clip.duration_seconds);
+        self.update_recipe(id, recipe)
+    }
+
     pub fn update_recipe(&self, id: &str, recipe: EditRecipe) -> StudioResult<ClipEditorState> {
         let mut clip = self.library.get(id)?;
         if clip.missing {
@@ -667,7 +655,10 @@ impl AudioStudioController {
                 "The original audio file is missing, so the clip cannot be split.".into(),
             ));
         }
-        let (left, right) = split_recipes(&source.edit_recipe, at_seconds, source.duration_seconds);
+        let at_original =
+            rendered_seconds_to_original(&source.edit_recipe, source.duration_seconds, at_seconds);
+        let (left, right) =
+            split_recipes(&source.edit_recipe, at_original, source.duration_seconds);
         let now = now_rfc3339();
         let mut first = source.clone();
         first.id = new_clip_id();
@@ -824,11 +815,7 @@ impl AudioStudioController {
     }
 
     pub fn shutdown(&self) {
-        self.stop_virtual_mic_device_monitor();
         self.cancel_clip_render();
-        self.virtual_mic.shutdown();
-        self.mixer.shutdown();
-        let _ = self.soundboard.set_direct_output_enabled(true);
         self.soundboard.shutdown();
         self.playback.shutdown();
         self.engine.shutdown();
@@ -926,12 +913,6 @@ impl AudioStudioController {
         if let Err(err) = self.soundboard.recover_output() {
             warn!(error = %err, "soundboard output recovery failed");
         }
-        if self.mixer.snapshot().status == "deviceDisconnected" {
-            if let Err(err) = self.mixer.restart() {
-                warn!(error = %err, "mixer recovery after device change failed");
-            }
-        }
-        self.handle_virtual_mic_device_change();
         if matches!(
             self.engine.status(),
             CaptureStatus::Error | CaptureStatus::Recovering
@@ -1018,59 +999,6 @@ fn source_label(settings: &AudioStudioSettings) -> String {
             .capture_device_id
             .clone()
             .unwrap_or_else(|| "System output".into()),
-    }
-}
-
-impl AudioStudioController {
-    fn start_virtual_mic_device_monitor_inner(self: &std::sync::Arc<Self>) {
-        #[cfg(windows)]
-        {
-            if self.use_mock {
-                return;
-            }
-            if self.device_monitor_join.lock().is_some() {
-                return;
-            }
-            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            *self.device_monitor_stop.lock() = Some(stop.clone());
-            let controller = std::sync::Arc::clone(self);
-            match std::thread::Builder::new()
-                .name("virtual-mic-devices".into())
-                .spawn(move || {
-                    let monitor = match audio_engine::NotificationMonitor::start() {
-                        Ok(monitor) => monitor,
-                        Err(err) => {
-                            warn!(error = %err, "virtual mic device monitor failed to start");
-                            return;
-                        }
-                    };
-                    while !stop.load(std::sync::atomic::Ordering::Acquire) {
-                        let changes = monitor.drain();
-                        if !changes.is_empty() {
-                            controller.handle_virtual_mic_device_change();
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                    }
-                    let mut monitor = monitor;
-                    monitor.shutdown();
-                }) {
-                Ok(join) => *self.device_monitor_join.lock() = Some(join),
-                Err(err) => warn!(error = %err, "failed to spawn virtual mic device monitor"),
-            }
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = self;
-        }
-    }
-
-    fn stop_virtual_mic_device_monitor(&self) {
-        if let Some(stop) = self.device_monitor_stop.lock().take() {
-            stop.store(true, std::sync::atomic::Ordering::Release);
-        }
-        if let Some(join) = self.device_monitor_join.lock().take() {
-            let _ = join.join();
-        }
     }
 }
 

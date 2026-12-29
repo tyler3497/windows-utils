@@ -52,6 +52,10 @@ pub struct SoundboardSettings {
     pub overlap_mode: String,
     pub output_device_id: Option<String>,
     pub stop_all_hotkey: Option<String>,
+    pub monitor_enabled: bool,
+    pub monitor_device_id: Option<String>,
+    pub monitor_volume: f32,
+    pub monitor_hotkey: Option<String>,
 }
 
 impl Default for SoundboardSettings {
@@ -61,6 +65,10 @@ impl Default for SoundboardSettings {
             overlap_mode: OverlapMode::AllowOverlap.as_str().into(),
             output_device_id: None,
             stop_all_hotkey: None,
+            monitor_enabled: false,
+            monitor_device_id: None,
+            monitor_volume: 1.0,
+            monitor_hotkey: None,
         }
     }
 }
@@ -78,6 +86,9 @@ pub struct SoundboardState {
     pub last_error: Option<String>,
     pub last_notice: Option<String>,
     pub stop_all_hotkey_error: Option<String>,
+    pub monitor_hotkey_error: Option<String>,
+    pub monitor_status: String,
+    pub monitor_status_message: Option<String>,
 }
 
 /// Fields accepted when creating or editing a button.
@@ -233,6 +244,9 @@ impl AudioStudioController {
                 .or_else(|| self.soundboard.last_error()),
             last_notice: self.last_notice.lock().clone(),
             stop_all_hotkey_error: self.stop_all_hotkey_error.lock().clone(),
+            monitor_hotkey_error: self.monitor_hotkey_error.lock().clone(),
+            monitor_status: self.soundboard.monitor_status().as_str().into(),
+            monitor_status_message: self.soundboard.monitor_status_message(),
         })
     }
 
@@ -429,9 +443,12 @@ impl AudioStudioController {
     ) -> StudioResult<SoundboardState> {
         let mut settings = settings;
         settings.master_volume = audio_engine::clamp_soundboard_volume(settings.master_volume);
+        settings.monitor_volume = audio_engine::clamp_soundboard_volume(settings.monitor_volume);
         settings.overlap_mode = OverlapMode::parse(&settings.overlap_mode).as_str().into();
         settings.stop_all_hotkey = empty_to_none(settings.stop_all_hotkey);
+        settings.monitor_hotkey = empty_to_none(settings.monitor_hotkey);
         settings.output_device_id = empty_to_none(settings.output_device_id);
+        settings.monitor_device_id = empty_to_none(settings.monitor_device_id);
         self.library.save_soundboard_settings(&settings)?;
         self.apply_persisted_soundboard_settings()?;
         *self.last_notice.lock() = Some("Soundboard settings saved.".into());
@@ -525,6 +542,16 @@ impl AudioStudioController {
         *self.stop_all_hotkey_error.lock() = error;
     }
 
+    pub fn set_monitor_hotkey_error(&self, error: Option<String>) {
+        *self.monitor_hotkey_error.lock() = error;
+    }
+
+    pub fn toggle_soundboard_monitor(&self) -> StudioResult<SoundboardState> {
+        let mut settings = self.library.soundboard_settings()?;
+        settings.monitor_enabled = !settings.monitor_enabled;
+        self.update_soundboard_settings(settings)
+    }
+
     pub fn set_button_hotkey_error(&self, button_id: &str, error: Option<String>) {
         let mut errors = self.button_hotkey_errors.lock();
         match error {
@@ -554,6 +581,13 @@ impl AudioStudioController {
             .soundboard
             .set_output_device(settings.output_device_id.clone())
         {
+            *self.last_error.lock() = Some(err.to_string());
+        }
+        if let Err(err) = self.soundboard.set_monitor(
+            settings.monitor_enabled,
+            settings.monitor_device_id.clone(),
+            settings.monitor_volume,
+        ) {
             *self.last_error.lock() = Some(err.to_string());
         }
         Ok(())

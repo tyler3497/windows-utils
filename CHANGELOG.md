@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2
+
+Audio Studio routing and editor fixes:
+
+- Removed the real-time microphone mixer and virtual audio cable microphone; use VoiceMeeter or another external mixer for that path
+- Soundboard can play to a second monitor output with its own toggle, device picker, and 0–500% volume, including in the compact window, tray, and an optional hotkey
+- Soundboard buttons hide the linked clip name when a custom display name is set
+- Clip Editor trim and cut now follow the rendered waveform, so repeated trims, trim after cut, and trims with speed changes stay aligned
+- Clip Editor zoom-to-fit control and `0` shortcut restore the full clip view
+
 ## 0.2.1
 
 Audio Studio fixes and UI polish:

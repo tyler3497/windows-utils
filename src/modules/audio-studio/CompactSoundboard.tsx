@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Square, X } from "lucide-react";
+import { Toggle } from "../../components/Toggle";
 import {
   closeCompactSoundboard,
   getSettings,
@@ -19,7 +20,7 @@ import { subscribeSafely } from "../../lib/subscribe";
 import { applyTheme, subscribeSystemTheme } from "../../lib/theme";
 import type { SoundboardState } from "../../types";
 import { MAX_SOUNDBOARD_VOLUME } from "../../lib/audioMath";
-import { SoundboardTransport } from "./SoundboardTransport";
+import { SoundboardTransport, soundboardButtonSubtitle } from "./SoundboardTransport";
 
 export function CompactSoundboard() {
   const [state, setState] = useState<SoundboardState | null>(null);
@@ -110,6 +111,53 @@ export function CompactSoundboard() {
           </button>
         ))}
       </div>
+      <div className="row">
+        <div>
+          <strong>Hear clips myself</strong>
+          <div className="muted">
+            {state?.monitorStatusMessage ?? "Second output for local monitoring."}
+          </div>
+        </div>
+        <Toggle
+          checked={state?.settings.monitorEnabled ?? false}
+          label="Enable soundboard monitor output"
+          onChange={(monitorEnabled) => {
+            if (!state) {
+              return;
+            }
+            void updateSoundboardSettings({ ...state.settings, monitorEnabled }).then(setState);
+          }}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="compact-monitor">
+          Monitor volume ({Math.round((state?.settings.monitorVolume ?? 1) * 100)}%)
+        </label>
+        <input
+          id="compact-monitor"
+          type="range"
+          min={0}
+          max={MAX_SOUNDBOARD_VOLUME}
+          step={0.01}
+          value={state?.settings.monitorVolume ?? 1}
+          disabled={!state}
+          onChange={(event) => {
+            const monitorVolume = Number(event.target.value);
+            setState((current) =>
+              current
+                ? { ...current, settings: { ...current.settings, monitorVolume } }
+                : current,
+            );
+          }}
+          onMouseUp={(event) => {
+            if (!state) {
+              return;
+            }
+            const monitorVolume = Number((event.target as HTMLInputElement).value);
+            void updateSoundboardSettings({ ...state.settings, monitorVolume }).then(setState);
+          }}
+        />
+      </div>
       <div className="field">
         <label htmlFor="compact-master">Master volume ({masterPercent}%)</label>
         <input
@@ -173,7 +221,9 @@ export function CompactSoundboard() {
                 >
                   <span className="soundboard-swatch" style={{ background: button.color }} />
                   <strong>{button.name}</strong>
-                  <span className="muted">{button.missing ? "Missing clip" : button.clipName ?? "Clip"}</span>
+                  {soundboardButtonSubtitle(button) ? (
+                    <span className="muted">{soundboardButtonSubtitle(button)}</span>
+                  ) : null}
                 </button>
                 <SoundboardTransport
                   voices={voices}

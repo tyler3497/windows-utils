@@ -96,18 +96,32 @@ impl EditRecipe {
         self
     }
 
+    /// Keep only `[start, end]` from the **rendered** timeline.
+    ///
+    /// Selection times come from the waveform the user sees after previous
+    /// trims, cuts, and speed changes. They are mapped back onto the original
+    /// file before the recipe is updated so a second trim stays aligned.
     pub fn trim_to_selection(&mut self, start: f32, end: f32, duration_seconds: f32) {
-        self.trim_start_seconds = start;
-        self.trim_end_seconds = Some(end);
+        let (start, end) = ordered_range(start, end);
+        let original_start = rendered_seconds_to_original(self, duration_seconds, start);
+        let original_end = rendered_seconds_to_original(self, duration_seconds, end);
+        self.trim_start_seconds = original_start;
+        self.trim_end_seconds = Some(original_end.max(original_start));
         *self = self.clone().sanitized(duration_seconds);
     }
 
+    /// Delete `[start, end]` from the **rendered** timeline.
     pub fn cut_selection(&mut self, start: f32, end: f32, duration_seconds: f32) {
+        let (start, end) = ordered_range(start, end);
         if end > start {
-            self.cuts.push(CutRange {
-                start_seconds: start,
-                end_seconds: end,
-            });
+            let original_start = rendered_seconds_to_original(self, duration_seconds, start);
+            let original_end = rendered_seconds_to_original(self, duration_seconds, end);
+            if original_end > original_start {
+                self.cuts.push(CutRange {
+                    start_seconds: original_start,
+                    end_seconds: original_end,
+                });
+            }
         }
         *self = self.clone().sanitized(duration_seconds);
     }
@@ -176,6 +190,41 @@ pub fn render_recipe_cancellable(
 
     apply_gain_and_fades(&mut rendered, &recipe);
     Ok(rendered)
+}
+
+/// Map a rendered-timeline time back onto the original file timeline.
+///
+/// Rendering keeps `[trim_start, trim_end)` minus cuts, then applies speed.
+/// The editor waveform, playhead, and selection all live on that rendered
+/// timeline, so trim, cut, and split must convert through this mapping.
+pub fn rendered_seconds_to_original(
+    recipe: &EditRecipe,
+    duration_seconds: f32,
+    rendered_seconds: f32,
+) -> f32 {
+    let recipe = recipe.clone().sanitized(duration_seconds);
+    let speed = if recipe.speed > 0.0 {
+        recipe.speed
+    } else {
+        1.0
+    };
+    let kept_target = rendered_seconds.max(0.0) * speed;
+    let segments = kept_segments(&recipe, duration_seconds);
+    if segments.is_empty() {
+        return recipe.trim_start_seconds;
+    }
+    let mut remaining = kept_target;
+    for (start, end) in &segments {
+        let length = (end - start).max(0.0);
+        if remaining <= length {
+            return start + remaining;
+        }
+        remaining -= length;
+    }
+    segments
+        .last()
+        .map(|(_, end)| *end)
+        .unwrap_or(recipe.trim_start_seconds)
 }
 
 /// Duration of the kept original timeline after trim and cuts, before speed.
@@ -281,6 +330,53 @@ pub fn split_recipes(
 
 pub fn rendered_duration_seconds(samples: &[f32]) -> f32 {
     (samples.len() / CHANNELS as usize) as f32 / SAMPLE_RATE as f32
+}
+
+fn ordered_range(start: f32, end: f32) -> (f32, f32) {
+    if end >= start {
+        (start, end)
+    } else {
+        (end, start)
+    }
+}
+
+fn kept_segments(recipe: &EditRecipe, duration_seconds: f32) -> Vec<(f32, f32)> {
+    let start = recipe.trim_start_seconds;
+    let end = recipe.trim_end_seconds.unwrap_or(duration_seconds);
+    let mut cuts: Vec<(f32, f32)> = recipe
+        .cuts
+        .iter()
+        .filter_map(|cut| {
+            let cut_start = cut.start_seconds.max(start);
+            let cut_end = cut.end_seconds.min(end);
+            (cut_end > cut_start).then_some((cut_start, cut_end))
+        })
+        .collect();
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut merged: Vec<(f32, f32)> = Vec::new();
+    for (cut_start, cut_end) in cuts {
+        if let Some(last) = merged.last_mut() {
+            if cut_start <= last.1 {
+                last.1 = last.1.max(cut_end);
+                continue;
+            }
+        }
+        merged.push((cut_start, cut_end));
+    }
+
+    let mut segments = Vec::new();
+    let mut cursor = start;
+    for (cut_start, cut_end) in merged {
+        if cut_start > cursor {
+            segments.push((cursor, cut_start));
+        }
+        cursor = cursor.max(cut_end);
+    }
+    if end > cursor {
+        segments.push((cursor, end));
+    }
+    segments
 }
 
 fn seconds_to_frame(seconds: f32, frames: usize) -> usize {
@@ -518,6 +614,123 @@ mod tests {
         }
         .sanitized(1.0);
         assert!((gain_to_db(too_high.gain) - MAX_GAIN_DB).abs() < 0.01);
+    }
+
+    fn region_clip() -> Vec<f32> {
+        // 1.0s of labeled quarters: 0.10, 0.20, 0.30, 0.40
+        let quarter = SAMPLE_RATE as usize / 4;
+        let mut samples = Vec::with_capacity(quarter * 8);
+        for value in [0.10f32, 0.20, 0.30, 0.40] {
+            for _ in 0..quarter {
+                samples.push(value);
+                samples.push(value);
+            }
+        }
+        samples
+    }
+
+    fn body_sample(rendered: &[f32]) -> f32 {
+        let frames = rendered.len() / 2;
+        rendered[(frames / 2) * 2]
+    }
+
+    #[test]
+    fn successive_trims_use_rendered_timeline() {
+        let samples = region_clip();
+        let mut recipe = EditRecipe::default();
+        recipe.trim_to_selection(0.25, 0.75, 1.0);
+        let first = render_recipe(&samples, &recipe);
+        assert!((rendered_duration_seconds(&first) - 0.5).abs() < 0.02);
+        assert!(
+            (body_sample(&first) - 0.20).abs() < 0.02 || (body_sample(&first) - 0.30).abs() < 0.02
+        );
+
+        // Second selection is on the 0.5s rendered clip, not the original file.
+        recipe.trim_to_selection(0.10, 0.40, 1.0);
+        assert!((recipe.trim_start_seconds - 0.35).abs() < 0.01);
+        assert!((recipe.trim_end_seconds.unwrap() - 0.65).abs() < 0.01);
+        let second = render_recipe(&samples, &recipe);
+        assert!(
+            (rendered_duration_seconds(&second) - 0.30).abs() < 0.02,
+            "second trim duration {}",
+            rendered_duration_seconds(&second)
+        );
+        assert!((second[2] - 0.20).abs() < 0.02);
+        let last = second.len() - 2;
+        assert!((second[last] - 0.30).abs() < 0.02);
+
+        recipe.trim_to_selection(0.05, 0.20, 1.0);
+        let third = render_recipe(&samples, &recipe);
+        assert!((rendered_duration_seconds(&third) - 0.15).abs() < 0.02);
+        assert!((body_sample(&third) - 0.20).abs() < 0.03);
+    }
+
+    #[test]
+    fn trim_after_cut_maps_through_removed_audio() {
+        let samples = region_clip();
+        let mut recipe = EditRecipe::default();
+        recipe.cut_selection(0.25, 0.50, 1.0);
+        let cut = render_recipe(&samples, &recipe);
+        assert!((rendered_duration_seconds(&cut) - 0.75).abs() < 0.02);
+
+        // Rendered 0.20-0.50 is original 0.20-0.25 plus original 0.50-0.70.
+        recipe.trim_to_selection(0.20, 0.50, 1.0);
+        let trimmed = render_recipe(&samples, &recipe);
+        assert!(
+            (rendered_duration_seconds(&trimmed) - 0.30).abs() < 0.02,
+            "trim after cut duration {}",
+            rendered_duration_seconds(&trimmed)
+        );
+        assert!((trimmed[2] - 0.10).abs() < 0.02);
+        let last = trimmed.len() - 2;
+        assert!((trimmed[last] - 0.30).abs() < 0.02);
+    }
+
+    #[test]
+    fn trim_with_speed_maps_rendered_selection() {
+        let samples = region_clip();
+        let mut recipe = EditRecipe {
+            speed: 2.0,
+            preserve_pitch: false,
+            ..EditRecipe::default()
+        };
+        // At 2x the 1s clip renders as ~0.5s. Select the second half of that.
+        recipe.trim_to_selection(0.25, 0.50, 1.0);
+        assert!((recipe.trim_start_seconds - 0.50).abs() < 0.02);
+        assert!((recipe.trim_end_seconds.unwrap() - 1.0).abs() < 0.02);
+        let rendered = render_recipe(&samples, &recipe);
+        let duration = rendered_duration_seconds(&rendered);
+        assert!(
+            (duration - 0.25).abs() < 0.05,
+            "speed trim duration {duration}"
+        );
+        assert!(
+            (body_sample(&rendered) - 0.30).abs() < 0.05
+                || (body_sample(&rendered) - 0.40).abs() < 0.05
+        );
+    }
+
+    #[test]
+    fn successive_cuts_use_rendered_timeline() {
+        let samples = region_clip();
+        let mut recipe = EditRecipe::default();
+        recipe.cut_selection(0.00, 0.25, 1.0);
+        recipe.cut_selection(0.00, 0.25, 1.0);
+        let rendered = render_recipe(&samples, &recipe);
+        assert!((rendered_duration_seconds(&rendered) - 0.50).abs() < 0.02);
+        assert!((rendered[2] - 0.30).abs() < 0.02);
+    }
+
+    #[test]
+    fn reset_recipe_restores_full_clip_after_trims() {
+        let samples = region_clip();
+        let mut recipe = EditRecipe::default();
+        recipe.trim_to_selection(0.25, 0.75, 1.0);
+        recipe.trim_to_selection(0.10, 0.40, 1.0);
+        recipe = EditRecipe::default();
+        let rendered = render_recipe(&samples, &recipe);
+        assert!((rendered_duration_seconds(&rendered) - 1.0).abs() < 0.02);
+        assert!((rendered[2] - 0.10).abs() < 0.02);
     }
 
     #[test]

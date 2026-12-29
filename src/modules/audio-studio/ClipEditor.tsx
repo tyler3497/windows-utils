@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Maximize2,
   Pause,
   Play,
   Repeat,
@@ -42,6 +43,8 @@ import {
   getSoundboardState,
   updateAudioClipMeta,
   updateAudioClipRecipe,
+  trimAudioClipToSelection,
+  cutAudioClipSelection,
   normalizeAudioClipGain,
 } from "../../lib/ipc";
 import type { SoundboardPage } from "../../types";
@@ -145,18 +148,32 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
       });
   }, [selected, viewStart, viewEnd, draftRecipe]);
 
+  const renderedDuration = selected
+    ? selected.renderedDurationSeconds || selected.durationSeconds
+    : 0;
+
   useEffect(() => {
     if (!selected) {
       return;
     }
     setViewStart(0);
-    setViewEnd(Math.max(0.05, selected.renderedDurationSeconds || selected.durationSeconds));
+    setViewEnd(Math.max(0.05, renderedDuration));
     setSelectionStart(null);
     setSelectionEnd(null);
     setPlayhead(0);
     setLoopEnabled(false);
     void setAudioPreviewLoop(false);
   }, [selected?.id]);
+
+  useEffect(() => {
+    if (!selected) {
+      return;
+    }
+    setViewStart(0);
+    setViewEnd(Math.max(0.05, renderedDuration));
+    setSelectionStart(null);
+    setSelectionEnd(null);
+  }, [renderedDuration]);
 
   async function run(action: () => Promise<ClipEditorState>) {
     setBusy(true);
@@ -194,9 +211,6 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
     }, 180);
   }
 
-  const renderedDuration = selected
-    ? selected.renderedDurationSeconds || selected.durationSeconds
-    : 0;
   const gainDb = gainToDb(draftRecipe.gain);
   const playing = state?.playback.status === "playing";
   const paused = state?.playback.status === "paused";
@@ -234,6 +248,10 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
         event.preventDefault();
         setPlayhead(renderedDuration);
         void seekAudioPreview(renderedDuration);
+      } else if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
+        event.preventDefault();
+        setViewStart(0);
+        setViewEnd(Math.max(0.05, renderedDuration));
       }
     }
     window.addEventListener("keydown", onKey);
@@ -445,6 +463,15 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                           setViewEnd(Math.min(renderedDuration, center + span / 2));
                         }}
                       />
+                      <IconButton
+                        label="Zoom to fit / reset zoom (0)"
+                        icon={<Maximize2 size={18} />}
+                        disabled={busy || renderedDuration <= 0}
+                        onClick={() => {
+                          setViewStart(0);
+                          setViewEnd(Math.max(0.05, renderedDuration));
+                        }}
+                      />
                       <button
                         className="btn"
                         type="button"
@@ -480,7 +507,7 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                       Selection {formatTime(selectionStart ?? 0)} –{" "}
                       {formatTime(selectionEnd ?? renderedDuration)}
                     </span>
-                    <span className="muted">Space play/pause · Home/End skip</span>
+                    <span className="muted">Space play/pause · Home/End skip · 0 zoom to fit</span>
                   </div>
                 </>
               )}
@@ -494,11 +521,13 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   type="button"
                   disabled={!hasSelection || selected.missing || busy}
                   onClick={() =>
-                    void applyRecipe({
-                      ...draftRecipe,
-                      trimStartSeconds: selectionStart ?? 0,
-                      trimEndSeconds: selectionEnd,
-                    })
+                    void run(() =>
+                      trimAudioClipToSelection(
+                        selected.id,
+                        selectionStart ?? 0,
+                        selectionEnd ?? renderedDuration,
+                      ),
+                    )
                   }
                 >
                   Trim to selection
@@ -508,16 +537,13 @@ export function ClipEditor({ initialClipId }: ClipEditorProps) {
                   type="button"
                   disabled={!hasSelection || selected.missing || busy}
                   onClick={() =>
-                    void applyRecipe({
-                      ...draftRecipe,
-                      cuts: [
-                        ...draftRecipe.cuts,
-                        {
-                          startSeconds: selectionStart ?? 0,
-                          endSeconds: selectionEnd ?? 0,
-                        },
-                      ],
-                    })
+                    void run(() =>
+                      cutAudioClipSelection(
+                        selected.id,
+                        selectionStart ?? 0,
+                        selectionEnd ?? 0,
+                      ),
+                    )
                   }
                 >
                   Cut / delete selection

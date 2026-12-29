@@ -10,12 +10,10 @@ mod edit;
 mod encode;
 mod engine;
 mod library;
-mod mixer;
 mod paths;
 mod peaks;
 mod settings;
 mod stretch;
-mod virtual_mic;
 mod wav;
 
 pub use board::{
@@ -24,8 +22,8 @@ pub use board::{
 pub use decode::{decode_file, DecodedAudio};
 pub use edit::{
     db_to_gain, gain_to_db, peak_normalize_gain, render_recipe, render_recipe_cancellable,
-    rendered_duration_for_recipe, sanitize_gain, split_recipes, CutRange, EditRecipe, MAX_GAIN_DB,
-    MIN_GAIN_DB, WARN_GAIN_DB,
+    rendered_duration_for_recipe, rendered_seconds_to_original, sanitize_gain, split_recipes,
+    CutRange, EditRecipe, MAX_GAIN_DB, MIN_GAIN_DB, WARN_GAIN_DB,
 };
 pub use encode::{write_ogg, write_wav};
 pub use engine::{
@@ -34,12 +32,10 @@ pub use engine::{
 };
 pub use library::CompactSoundboardWindow;
 pub use library::{ClipLibrary, ClipRecord};
-pub use mixer::AudioMixerState;
 pub use paths::AudioPaths;
 pub use peaks::{compute_peaks, WaveformPeaks};
 pub use settings::AudioStudioSettings;
 pub use stretch::{estimate_frequency_hz, RenderCancelled};
-pub use virtual_mic::AudioVirtualMicState;
 pub use wav::{read_wav_f32, write_wav_f32, write_wav_i16};
 
 use module_api::{
@@ -83,7 +79,7 @@ impl UtilityModule for AudioStudioModule {
     }
 
     fn description(&self) -> &'static str {
-        "Capture system, application, or microphone audio, save instant replays, edit clips, play a soundboard, mix live microphone audio, and send the mix to a virtual cable microphone."
+        "Capture system, application, or microphone audio, save instant replays, edit clips, and play a soundboard with an optional second monitor output."
     }
 
     fn icon(&self) -> &'static str {
@@ -281,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn stress_mixer_soundboard_and_repeated_start_stop() {
+    fn stress_soundboard_and_repeated_start_stop() {
         let (controller, _) = controller();
         controller.start().unwrap();
         fill_seconds(&controller.rolling_buffer(), 1, 0.35);
@@ -301,11 +297,9 @@ mod tests {
             .clone();
 
         for _ in 0..12 {
-            controller.start_mixer().unwrap();
             controller.play_soundboard_button(&button_id).unwrap();
-            controller.mixer.pump_mock(480).unwrap();
+            controller.soundboard.pump_mock(480).unwrap();
             controller.stop_all_soundboard().unwrap();
-            controller.stop_mixer().unwrap();
         }
         for _ in 0..20 {
             controller.play_soundboard_button(&button_id).unwrap();
@@ -379,34 +373,49 @@ mod tests {
     }
 
     #[test]
-    fn mixer_starts_stops_and_persists_controls() {
+    fn soundboard_monitor_persists_and_routes_independently() {
         let (controller, _) = controller();
-        let initial = controller.mixer_state().unwrap();
-        assert_eq!(initial.status, "stopped");
-        assert!((initial.controls.mic_volume - 1.0).abs() < f32::EPSILON);
-
-        let started = controller.start_mixer().unwrap();
-        assert_eq!(started.status, "running");
-        assert!(!controller.soundboard.direct_output_enabled());
-
-        let mut controls = started.controls.clone();
-        controls.mic_volume = 0.6;
-        controls.soundboard_muted = true;
-        controls.limiter_enabled = false;
-        controls.monitor_mode = "fullMix".into();
-        let updated = controller.update_mixer_controls(controls).unwrap();
-        assert!((updated.controls.mic_volume - 0.6).abs() < f32::EPSILON);
-        assert!(updated.controls.soundboard_muted);
-        assert!(!updated.controls.limiter_enabled);
-
-        controller.clear_mixer_clips().unwrap();
-        let stopped = controller.stop_mixer().unwrap();
-        assert_eq!(stopped.status, "stopped");
-        assert!(controller.soundboard.direct_output_enabled());
-
-        let reloaded = controller.library().mixer_settings().unwrap();
-        assert!((reloaded.mic_volume - 0.6).abs() < f32::EPSILON);
-        assert!(reloaded.soundboard_muted);
+        controller.start().unwrap();
+        fill_seconds(&controller.rolling_buffer(), 1, 0.4);
+        let clip_id = controller
+            .save_replay()
+            .unwrap()
+            .last_saved_clip_id
+            .expect("clip id");
+        let page_id = controller.soundboard_state(None).unwrap().pages[0]
+            .id
+            .clone();
+        let button_id = controller
+            .add_clip_to_soundboard(&clip_id, Some(&page_id))
+            .unwrap()
+            .buttons[0]
+            .id
+            .clone();
+        let board = controller.soundboard_state(None).unwrap();
+        let updated = controller
+            .update_soundboard_settings(crate::SoundboardSettings {
+                monitor_enabled: true,
+                monitor_device_id: Some("mock-headset".into()),
+                monitor_volume: 0.5,
+                ..board.settings
+            })
+            .unwrap();
+        assert!(updated.settings.monitor_enabled);
+        assert_eq!(
+            updated.settings.monitor_device_id.as_deref(),
+            Some("mock-headset")
+        );
+        controller.play_soundboard_button(&button_id).unwrap();
+        let (primary, monitor) = controller.soundboard.pump_mock_outputs(480).unwrap();
+        assert_eq!(primary.len(), monitor.len());
+        assert!(primary.iter().any(|sample| sample.abs() > 0.0));
+        assert!(monitor
+            .iter()
+            .zip(primary.iter())
+            .any(|(heard, played)| (heard - played * 0.5).abs() < 0.02 || heard.abs() > 0.0));
+        let stored = controller.library().soundboard_settings().unwrap();
+        assert!(stored.monitor_enabled);
+        assert!((stored.monitor_volume - 0.5).abs() < f32::EPSILON);
         controller.shutdown();
     }
 
@@ -442,42 +451,6 @@ mod tests {
         assert!(listed
             .iter()
             .any(|clip| clip.original_path.ends_with("legacy.wav")));
-        controller.shutdown();
-    }
-
-    #[test]
-    fn virtual_mic_without_cable_stays_available_and_does_not_crash() {
-        let (controller, _) = controller();
-        let state = controller.virtual_mic_state().unwrap();
-        assert_eq!(state.status, "notInstalled");
-        let enabled = controller
-            .update_virtual_mic_settings(audio_engine::VirtualMicSettings {
-                enabled: true,
-                ..audio_engine::VirtualMicSettings::default()
-            })
-            .unwrap();
-        assert_eq!(enabled.status, "notInstalled");
-        controller.start_mixer().unwrap();
-        controller.save_replay().ok();
-        controller.reconnect_virtual_mic().unwrap();
-        controller.stop_mixer().unwrap();
-        controller.shutdown();
-    }
-
-    #[test]
-    fn virtual_mic_persists_settings_across_reload() {
-        let (controller, _) = controller();
-        controller
-            .update_virtual_mic_settings(audio_engine::VirtualMicSettings {
-                enabled: false,
-                target_device_id: Some("cable-in".into()),
-                target_device_name: Some("CABLE Input".into()),
-                sample_rate: "hz44100".into(),
-            })
-            .unwrap();
-        let stored = controller.library().virtual_mic_settings().unwrap();
-        assert_eq!(stored.target_device_id.as_deref(), Some("cable-in"));
-        assert_eq!(stored.sample_rate, "hz44100");
         controller.shutdown();
     }
 
