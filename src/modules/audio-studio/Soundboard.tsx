@@ -32,7 +32,7 @@ import type {
   SoundboardState,
 } from "../../types";
 import { SOUNDBOARD_COLORS } from "../../types";
-import { SoundboardTransport } from "./SoundboardTransport";
+import { SoundboardTransport, soundboardButtonSubtitle } from "./SoundboardTransport";
 
 const OVERLAP_OPTIONS: { id: SoundboardOverlapMode; label: string }[] = [
   { id: "allowOverlap", label: "Allow Overlap" },
@@ -238,6 +238,119 @@ export function Soundboard() {
             </select>
           </div>
         </div>
+        <div className="soundboard-toolbar">
+          <div className="row">
+            <div>
+              <strong>Hear clips myself</strong>
+              <div className="muted">
+                Play the soundboard to a second output so you can monitor it locally.
+              </div>
+            </div>
+            <Toggle
+              checked={settings?.monitorEnabled ?? false}
+              label="Enable soundboard monitor output"
+              onChange={(monitorEnabled) => {
+                if (!settings) {
+                  return;
+                }
+                void run(() => updateSoundboardSettings({ ...settings, monitorEnabled }));
+              }}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="soundboard-monitor-device">Monitor output device</label>
+            <select
+              id="soundboard-monitor-device"
+              value={settings?.monitorDeviceId ?? ""}
+              disabled={!settings || busy}
+              onChange={(event) => {
+                if (!settings) {
+                  return;
+                }
+                void run(() =>
+                  updateSoundboardSettings({
+                    ...settings,
+                    monitorDeviceId: event.target.value || null,
+                  }),
+                );
+              }}
+            >
+              <option value="">Default playback device</option>
+              {(state?.renderDevices ?? []).map((device) => (
+                <option key={device.id} value={device.id}>
+                  {device.name}
+                  {device.isDefault ? " (default)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="soundboard-monitor-volume">
+              Monitor volume ({Math.round((settings?.monitorVolume ?? 1) * 100)}%)
+            </label>
+            <input
+              id="soundboard-monitor-volume"
+              type="range"
+              min={0}
+              max={MAX_SOUNDBOARD_VOLUME}
+              step={0.01}
+              value={settings?.monitorVolume ?? 1}
+              disabled={!settings || busy}
+              onChange={(event) => {
+                const monitorVolume = Number(event.target.value);
+                setState((current) =>
+                  current
+                    ? { ...current, settings: { ...current.settings, monitorVolume } }
+                    : current,
+                );
+              }}
+              onMouseUp={(event) => {
+                if (!settings) {
+                  return;
+                }
+                const monitorVolume = Number((event.target as HTMLInputElement).value);
+                void run(() => updateSoundboardSettings({ ...settings, monitorVolume }));
+              }}
+            />
+          </div>
+        </div>
+        {state?.monitorStatusMessage ? (
+          <p className={state.monitorStatus === "playing" ? "muted" : "danger-text"}>
+            {state.monitorStatusMessage}
+          </p>
+        ) : null}
+        <div className="field">
+          <label htmlFor="soundboard-monitor-hotkey">Monitor on/off hotkey</label>
+          <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
+            <ShortcutRecorder
+              id="soundboard-monitor-hotkey"
+              value={settings?.monitorHotkey ?? ""}
+              disabled={!settings || busy}
+              onChange={(monitorHotkey) => {
+                if (!settings) {
+                  return;
+                }
+                void run(() => updateSoundboardSettings({ ...settings, monitorHotkey }));
+              }}
+            />
+            <button
+              className="btn"
+              type="button"
+              disabled={!settings?.monitorHotkey || busy}
+              onClick={() => {
+                if (!settings) {
+                  return;
+                }
+                void run(() => updateSoundboardSettings({ ...settings, monitorHotkey: null }));
+              }}
+            >
+              Clear
+            </button>
+          </div>
+          {state?.monitorHotkeyError ? (
+            <p className="danger-text">{state.monitorHotkeyError}</p>
+          ) : null}
+        </div>
         <div className="field">
           <label htmlFor="soundboard-stop-all">Stop All hotkey</label>
           <div className="row" style={{ justifyContent: "flex-start", gap: 8 }}>
@@ -412,11 +525,7 @@ export function Soundboard() {
                       {button.name}
                     </strong>
                     <span className="muted">
-                      {button.missing
-                        ? "Missing clip"
-                        : button.clipName ?? "Linked clip"}
-                      {button.hotkey ? ` · ${button.hotkey}` : ""}
-                      {` · ${Math.round(button.volume * 100)}%`}
+                      {soundboardButtonSubtitle(button, { includeHotkeyAndVolume: true })}
                     </span>
                   </button>
                   {button.missing ? <span className="pill warn">Missing clip</span> : null}

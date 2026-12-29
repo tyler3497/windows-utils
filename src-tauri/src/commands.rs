@@ -1,11 +1,8 @@
-use audio_engine::MixerControls;
 use audio_engine::PlaybackSnapshot;
-use audio_engine::VirtualMicSettings;
 use audio_service::AudioDevice;
 use audio_studio::{
-    AudioMixerState, AudioStudioSettings, AudioStudioSnapshot, AudioVirtualMicState,
-    ClipEditorState, EditRecipe, SoundboardButtonDraft, SoundboardSettings, SoundboardState,
-    WaveformView,
+    AudioStudioSettings, AudioStudioSnapshot, ClipEditorState, EditRecipe, SoundboardButtonDraft,
+    SoundboardSettings, SoundboardState, WaveformView,
 };
 use audio_switcher::{AudioSwitcherSettings, AudioSwitcherSnapshot};
 use module_api::ModuleSettingsSchema;
@@ -490,6 +487,38 @@ pub async fn update_audio_clip_recipe(
 }
 
 #[tauri::command]
+pub async fn trim_audio_clip_to_selection(
+    state: State<'_, AppState>,
+    clip_id: String,
+    start_seconds: f32,
+    end_seconds: f32,
+) -> CommandResult<ClipEditorState> {
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        studio.trim_clip_to_selection(&clip_id, start_seconds, end_seconds)
+    })
+    .await
+    .map_err(|err| CommandError::new(err.to_string()))?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn cut_audio_clip_selection(
+    state: State<'_, AppState>,
+    clip_id: String,
+    start_seconds: f32,
+    end_seconds: f32,
+) -> CommandResult<ClipEditorState> {
+    let studio = state.audio_studio.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        studio.cut_clip_selection(&clip_id, start_seconds, end_seconds)
+    })
+    .await
+    .map_err(|err| CommandError::new(err.to_string()))?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub fn cancel_audio_clip_render(state: State<AppState>) {
     state.audio_studio.cancel_clip_render();
 }
@@ -887,101 +916,6 @@ pub fn stop_all_soundboard(
     ))
 }
 
-fn emit_mixer(app: &AppHandle, state: AudioMixerState) -> AudioMixerState {
-    let _ = app.emit("audio-studio://mixer", state.clone());
-    state
-}
-
-#[tauri::command]
-pub fn get_audio_mixer_state(state: State<AppState>) -> CommandResult<AudioMixerState> {
-    Ok(state.audio_studio.mixer_state()?)
-}
-
-#[tauri::command]
-pub fn start_audio_mixer(app: AppHandle, state: State<AppState>) -> CommandResult<AudioMixerState> {
-    Ok(emit_mixer(&app, state.audio_studio.start_mixer()?))
-}
-
-#[tauri::command]
-pub fn stop_audio_mixer(app: AppHandle, state: State<AppState>) -> CommandResult<AudioMixerState> {
-    Ok(emit_mixer(&app, state.audio_studio.stop_mixer()?))
-}
-
-#[tauri::command]
-pub fn update_audio_mixer_controls(
-    app: AppHandle,
-    state: State<AppState>,
-    controls: MixerControls,
-) -> CommandResult<AudioMixerState> {
-    Ok(emit_mixer(
-        &app,
-        state.audio_studio.update_mixer_controls(controls)?,
-    ))
-}
-
-#[tauri::command]
-pub fn clear_audio_mixer_clips(
-    app: AppHandle,
-    state: State<AppState>,
-) -> CommandResult<AudioMixerState> {
-    Ok(emit_mixer(&app, state.audio_studio.clear_mixer_clips()?))
-}
-
-#[tauri::command]
-pub fn refresh_audio_mixer_devices(
-    app: AppHandle,
-    state: State<AppState>,
-) -> CommandResult<AudioMixerState> {
-    Ok(emit_mixer(
-        &app,
-        state.audio_studio.refresh_mixer_devices()?,
-    ))
-}
-
-fn emit_virtual_mic(app: &AppHandle, state: AudioVirtualMicState) -> AudioVirtualMicState {
-    let _ = app.emit("audio-studio://virtual-mic", state.clone());
-    state
-}
-
-#[tauri::command]
-pub fn get_audio_virtual_mic_state(state: State<AppState>) -> CommandResult<AudioVirtualMicState> {
-    Ok(state.audio_studio.virtual_mic_state()?)
-}
-
-#[tauri::command]
-pub fn update_audio_virtual_mic_settings(
-    app: AppHandle,
-    state: State<AppState>,
-    settings: VirtualMicSettings,
-) -> CommandResult<AudioVirtualMicState> {
-    Ok(emit_virtual_mic(
-        &app,
-        state.audio_studio.update_virtual_mic_settings(settings)?,
-    ))
-}
-
-#[tauri::command]
-pub fn reconnect_audio_virtual_mic(
-    app: AppHandle,
-    state: State<AppState>,
-) -> CommandResult<AudioVirtualMicState> {
-    Ok(emit_virtual_mic(
-        &app,
-        state.audio_studio.reconnect_virtual_mic()?,
-    ))
-}
-
-#[tauri::command]
-pub fn refresh_audio_virtual_mic_devices(
-    app: AppHandle,
-    state: State<AppState>,
-) -> CommandResult<AudioVirtualMicState> {
-    Ok(emit_virtual_mic(
-        &app,
-        state.audio_studio.refresh_virtual_mic_devices()?,
-    ))
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HotkeyOverviewItem {
@@ -1032,6 +966,16 @@ pub fn get_audio_settings_overview(
             .soundboard_state(None)
             .ok()
             .and_then(|board| board.stop_all_hotkey_error),
+    });
+    hotkeys.push(HotkeyOverviewItem {
+        action: "Soundboard monitor on/off".into(),
+        shortcut: board.monitor_hotkey.clone(),
+        enabled: board.monitor_hotkey.is_some(),
+        conflict: state
+            .audio_studio
+            .soundboard_state(None)
+            .ok()
+            .and_then(|board| board.monitor_hotkey_error),
     });
     if let Ok(buttons) = state.audio_studio.library().list_soundboard_buttons(None) {
         let errors = state.audio_studio.soundboard_state(None).ok();

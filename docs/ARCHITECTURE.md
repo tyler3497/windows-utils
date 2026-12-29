@@ -13,7 +13,7 @@ Windows Utils is a modular desktop hub. The Tauri host owns the window, IPC, tra
 | `crates/audio-switcher` | Module 1, depends on `module-api` + `audio-service` |
 | `crates/youtube-service` | YouTube URL parsing, `ProcessAudioRouter` trait, mock, and Windows `IAudioPolicyConfigFactory` backend |
 | `crates/youtube-player` | Module 2, depends on `module-api` + `youtube-service` + `audio-service` |
-| `crates/audio-engine` | WASAPI capture and preview playback, device/session enumeration, rolling replay buffer, mixer, and virtual microphone render |
+| `crates/audio-engine` | WASAPI capture and preview playback, device/session enumeration, rolling replay buffer, and soundboard render |
 | `crates/audio-studio` | Module 3, depends on `module-api` + `audio-engine` |
 | `src/` | React UI, frontend `ModuleRegistry`, Fluent-inspired shell |
 
@@ -41,7 +41,7 @@ UI  --IPC-->  src-tauri commands  -->  ModuleManager / Database / AudioSwitcherC
                                       |
                                       +--> audio-switcher --> AudioService
                                       +--> youtube-player --> AudioService + ProcessAudioRouter
-                                      +--> audio-studio --> audio-engine (capture, soundboard, mixer)
+                                      +--> audio-studio --> audio-engine (capture, soundboard)
 ```
 
 ## Settings persistence
@@ -151,29 +151,21 @@ The host shortcut registry maps `AudioSwitcherToggle` and `AudioStudioSaveReplay
 
 Clip metadata lives in `%APPDATA%\WindowsUtils\audio\audio-library.db` with the same WAL, foreign-key, and versioned-migration pattern as `settings.db`. Files stay under `%APPDATA%\WindowsUtils\audio\` in `originals\`, `clips\`, `imports\`, and `exports\`. Instant Replay saves register automatically, and existing WAVs in `originals\` are indexed on startup. Missing files keep their library rows and surface a `missing` status.
 
-Imports decode through Symphonia (WAV, MP3, OGG, FLAC, AAC/M4A) into 48 kHz stereo `f32`, resampling with Rubato when needed. Edits are a non-destructive recipe: trim, cut, split, gain, fade-in, and fade-out. Original recordings stay untouched until the user deletes a clip. Save, Save As, and Export render the recipe; preview playback applies it live through a dedicated WASAPI engine. Waveform peaks are multi-resolution min/max arrays computed off the audio thread so the canvas never receives raw PCM.
+Imports decode through Symphonia (WAV, MP3, OGG, FLAC, AAC/M4A) into 48 kHz stereo `f32`, resampling with Rubato when needed. Edits are a non-destructive recipe: trim, cut, split, gain, fade-in, and fade-out. The waveform, playhead, and selection live on the rendered timeline after previous trims, cuts, and speed changes. Trim, cut, and split map those rendered times back onto the original file before updating the recipe, so a second trim stays aligned. Original recordings stay untouched until the user deletes a clip. Save, Save As, and Export render the recipe; preview playback applies it live through a dedicated WASAPI engine. Waveform peaks are multi-resolution min/max arrays computed off the audio thread so the canvas never receives raw PCM.
 
 When **Auto-open in editor on save** is enabled, Save Replay (button or hotkey) opens the Clip Editor with the new recording.
 
 ## Audio Studio Soundboard (Milestone 3)
 
-The soundboard mixer lives in `crates/audio-engine` and plays pre-decoded 48 kHz stereo `f32` clip buffers from a fixed voice pool. Control commands are queued off the WASAPI thread. The render path applies per-button and master gain ramps, overlap modes (`AllowOverlap`, `StopPrevious`, `PreventDuplicate`), and soft-clipping on the summed output. Milestone 4 can pull those mixed frames through the same render API. Local playback uses a selected WASAPI render device, or the current default, and never changes the Windows default device. A mock sink drives deterministic tests.
+The soundboard mixer lives in `crates/audio-engine` and plays pre-decoded 48 kHz stereo `f32` clip buffers from a fixed voice pool. Control commands are queued off the WASAPI thread. The render path applies per-button and master gain ramps, overlap modes (`AllowOverlap`, `StopPrevious`, `PreventDuplicate`), and soft-clipping on the summed output. Local playback uses a selected WASAPI render device, or the current default, and never changes the Windows default device. An optional monitor output copies the same mixed frames to a second render device with its own volume. If the monitor device is missing, primary playback continues and the monitor reconnects when the device returns. Matching primary and monitor devices skip the second stream so clips do not double-play. A mock sink drives deterministic tests.
 
 Pages, buttons, and soundboard settings are stored in `audio-library.db` through an idempotent second migration that leaves existing clip rows untouched. Button and Stop All hotkeys register through the host shortcut registry, including conflict checks against Audio Switcher, Instant Replay, and other soundboard buttons. Missing clip files keep the button on the board and surface a missing-clip indicator.
-
-## Audio Studio Real-Time Mixer (Milestone 4)
-
-The mixer lives in `crates/audio-engine` and runs on dedicated background threads independently of the UI. A WASAPI capture thread converts the selected microphone to 48 kHz stereo `f32` and writes a lock-free ring. The mixer thread pulls those frames, pulls soundboard audio through the Milestone 3 render API, applies independent mic / soundboard / master volume and mute with gain ramps, meters peak and RMS, detects clipping, and optionally soft-limits the master bus. Mixed frames are published through a downstream `MixedOutputTap` so Milestone 5 can attach a virtual microphone without rewriting the mixer. Optional local monitoring renders to a selected physical output. Soundboard direct playback pauses while the mixer is running so clips do not double-play. Monitoring the live microphone warns about feedback, and matching virtual-cable loops are blocked. Mixer settings persist in `audio-library.db` through an idempotent third migration. Capture and render never change the Windows default devices.
-
-## Audio Studio Virtual Microphone (Milestone 5)
-
-The virtual microphone does not install a kernel driver. `VirtualMicEngine` pulls mixed frames from `MixedOutputTap`, holds them in a bounded drift buffer, converts 48 kHz stereo `f32` to the selected cable endpoint mix format, and renders with WASAPI shared mode on a dedicated thread. Known cables (VB-Audio Virtual Cable, Cable A/B, VoiceMeeter, Hi-Fi Cable, and VAC `Line N`) are detected by friendly name or hardware ID. Any render endpoint can also be chosen manually. Status is Not Installed, Installed but Not Connected, Connected & Streaming, Device Disconnected, or Error. Device reconnect uses Core Audio endpoint notifications. Settings persist in `audio-library.db` through an idempotent fourth migration. The path never changes the Windows default playback or recording device, and the rest of Audio Studio keeps working when no cable is present.
 
 ## Audio Studio polish (Milestone 6)
 
 Clip speed, pitch, and gain stay in the non-destructive `EditRecipe` JSON stored with each library row. Old recipes deserialize with defaults (`speed = 1`, preserve pitch on, zero pitch offset). Rendering applies trim/cut, then speed (WSOLA when pitch is preserved, cubic varispeed otherwise), then duration-preserving pitch shift, then the existing gain and fades. Preview, save, export, waveform peaks, and soundboard PCM caches all share that renderer. Soundboard decoded buffers use an LRU/size cap and drop when a clip's `updated_at` stamp changes. Offline renders run off the UI thread and cancel when a newer recipe arrives.
 
-A compact always-on-top soundboard window remembers geometry in `audio-library.db`. Tray items cover Save Instant Replay, capture start/stop, mixer start/stop, virtual mic toggle, Stop All, and the compact window, while keeping the existing Audio Switcher entries. Device-change events retry soundboard, preview, mixer monitor, capture, and virtual mic endpoints without changing Windows defaults.
+A compact always-on-top soundboard window remembers geometry in `audio-library.db`. Tray items cover Save Instant Replay, capture start/stop, soundboard monitor toggle, Stop All, and the compact window, while keeping the existing Audio Switcher entries. Device-change events retry soundboard, monitor, preview, and capture endpoints without changing Windows defaults. Migration 6 drops the obsolete mixer and virtual-microphone tables and adds soundboard monitor settings.
 
 ## GitHub Releases updater (Phase 4)
 
@@ -225,15 +217,7 @@ Until a real minisign public key replaces `REPLACE_WITH_TAURI_SIGNING_PUBLIC_KEY
 | `get_audio_waveform` | Multi-resolution peaks for the visible timeline |
 | `play_audio_preview` / `pause_audio_preview` / `stop_audio_preview` / `seek_audio_preview` | Preview transport |
 | `set_audio_preview_selection` / `preview_audio_selection` | Selection preview |
-| `get_audio_mixer_state` | Mixer status, controls, meters, devices, and feedback warning |
-| `start_audio_mixer` / `stop_audio_mixer` | Start or stop the real-time mixer |
-| `update_audio_mixer_controls` | Persist and apply mixer volumes, mutes, limiter, devices, and monitoring |
-| `clear_audio_mixer_clips` | Reset sticky clip indicators |
-| `refresh_audio_mixer_devices` | Re-enumerate mixer input and monitor devices |
-| `get_audio_virtual_mic_state` | Virtual microphone status, cable list, meter, and setup hints |
-| `update_audio_virtual_mic_settings` | Persist enable, target cable, and sample-rate preference |
-| `reconnect_audio_virtual_mic` | Re-open the selected cable endpoint |
-| `refresh_audio_virtual_mic_devices` | Re-enumerate cables and render endpoints |
+| `trim_audio_clip_to_selection` / `cut_audio_clip_selection` | Apply a rendered-timeline selection to the non-destructive edit recipe |
 | `check_for_updates` | Query GitHub Releases and return structured updater status |
 | `install_update` | Download, verify, and apply a pending signed update |
 | `get_update_status` | Last updater result, used when the UI loads after a startup check |
@@ -245,7 +229,7 @@ Backend module init and shutdown run inside `catch_unwind`. IPC commands return 
 On process exit the host:
 
 1. Clears YouTube per-process audio routing and stops the binding refresh loop
-2. Stops Audio Studio capture, mixer, soundboard, preview, and worker threads
+2. Stops Audio Studio capture, soundboard, preview, and worker threads
 3. Unregisters the Core Audio `IMMNotificationClient` and joins the monitor thread
 4. Shuts down initialized modules
 5. Checkpoints the SQLite WAL (`PRAGMA wal_checkpoint(TRUNCATE)`)

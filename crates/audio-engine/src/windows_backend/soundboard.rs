@@ -18,9 +18,9 @@ use windows::Win32::Media::Multimedia::WAVE_FORMAT_IEEE_FLOAT;
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 
 use crate::error::{EngineError, EngineResult};
-use crate::format::{CHANNELS, SAMPLE_RATE};
+use crate::format::{LinearResampler, CHANNELS, SAMPLE_RATE};
 use crate::playback::{write_frames_as_device, PlaybackDeviceFormat};
-use crate::soundboard::SharedMixer;
+use crate::soundboard::SoundboardFrameSource;
 
 use super::com::{create_enumerator, ComGuard};
 use super::devices::device_from_id;
@@ -30,7 +30,7 @@ const REFTIMES_PER_SEC: i64 = 10_000_000;
 const AUDCLNT_E_DEVICE_INVALIDATED: i32 = 0x8889_0004u32 as i32;
 
 pub fn spawn_soundboard_playback(
-    mixer: Arc<SharedMixer>,
+    source: Arc<dyn SoundboardFrameSource>,
     device_id: Option<String>,
     stop: Arc<AtomicBool>,
 ) -> EngineResult<JoinHandle<()>> {
@@ -39,7 +39,7 @@ pub fn spawn_soundboard_playback(
         .spawn(move || {
             let mut backoff = 200u64;
             while !stop.load(Ordering::Acquire) {
-                match run_soundboard_thread(mixer.clone(), device_id.clone(), stop.clone()) {
+                match run_soundboard_thread(source.clone(), device_id.clone(), stop.clone()) {
                     Ok(()) => break,
                     Err(err) => {
                         warn!(error = %err, backoff_ms = backoff, "soundboard output interrupted; retrying");
@@ -59,7 +59,7 @@ pub fn spawn_soundboard_playback(
 }
 
 fn run_soundboard_thread(
-    mixer: Arc<SharedMixer>,
+    source: Arc<dyn SoundboardFrameSource>,
     device_id: Option<String>,
     stop: Arc<AtomicBool>,
 ) -> EngineResult<()> {
@@ -88,15 +88,17 @@ fn run_soundboard_thread(
         .map_err(|err| EngineError::backend(format!("SetEventHandle failed: {err}")))?;
 
     let buffer_frames = unsafe { client.GetBufferSize() }.unwrap_or(2048);
-    let mut stereo = vec![0.0f32; buffer_frames as usize * CHANNELS as usize];
+    let mut stereo = vec![0.0f32; buffer_frames as usize * CHANNELS as usize * 4];
+    let mut resampler = LinearResampler::new(SAMPLE_RATE, format.sample_rate.max(1));
     write_available(
         &client,
         &render,
-        &mixer,
+        source.as_ref(),
         &format,
         autoconvert,
         buffer_frames,
         &mut stereo,
+        &mut resampler,
     )?;
     unsafe { client.Start() }
         .map_err(|err| EngineError::backend(format!("IAudioClient::Start failed: {err}")))?;
@@ -112,12 +114,13 @@ fn run_soundboard_thread(
         &client,
         &render,
         event,
-        &mixer,
+        source.as_ref(),
         &stop,
         &format,
         autoconvert,
         buffer_frames,
         &mut stereo,
+        &mut resampler,
     );
     let _ = unsafe { client.Stop() };
     drop(event_guard);
@@ -188,12 +191,13 @@ fn render_loop(
     client: &IAudioClient,
     render: &IAudioRenderClient,
     event: HANDLE,
-    mixer: &SharedMixer,
+    source: &dyn SoundboardFrameSource,
     stop: &AtomicBool,
     format: &PlaybackDeviceFormat,
     autoconvert: bool,
     buffer_frames: u32,
     stereo: &mut [f32],
+    resampler: &mut LinearResampler,
 ) -> EngineResult<()> {
     while !stop.load(Ordering::Acquire) {
         let wait = unsafe { WaitForSingleObject(event, 200) };
@@ -203,11 +207,12 @@ fn render_loop(
         write_available(
             client,
             render,
-            mixer,
+            source,
             format,
             autoconvert,
             buffer_frames,
             stereo,
+            resampler,
         )?;
     }
     Ok(())
@@ -217,11 +222,12 @@ fn render_loop(
 fn write_available(
     client: &IAudioClient,
     render: &IAudioRenderClient,
-    mixer: &SharedMixer,
+    source: &dyn SoundboardFrameSource,
     format: &PlaybackDeviceFormat,
     autoconvert: bool,
     buffer_frames: u32,
     stereo: &mut [f32],
+    resampler: &mut LinearResampler,
 ) -> EngineResult<()> {
     let padding = match unsafe { client.GetCurrentPadding() } {
         Ok(padding) => padding,
@@ -246,24 +252,41 @@ fn write_available(
             EngineError::backend(format!("IAudioRenderClient::GetBuffer failed: {err}"))
         }
     })?;
-    let needed = available as usize * CHANNELS as usize;
-    if stereo.len() < needed {
-        // Buffer size is fixed after start; this path is unused in practice.
-        return Err(EngineError::backend("soundboard mix buffer is too small"));
-    }
-    mixer.try_render_block(&mut stereo[..needed]);
-    if autoconvert && format.channels == CHANNELS && format.float {
+    if autoconvert
+        && format.sample_rate == SAMPLE_RATE
+        && format.channels == CHANNELS
+        && format.float
+    {
+        let needed = available as usize * CHANNELS as usize;
+        if stereo.len() < needed {
+            return Err(EngineError::backend("soundboard mix buffer is too small"));
+        }
+        source.fill_frames(&mut stereo[..needed]);
         let bytes = unsafe { std::slice::from_raw_parts_mut(data, needed * 4) };
         for (index, sample) in stereo[..needed].iter().enumerate() {
             let offset = index * 4;
             bytes[offset..offset + 4].copy_from_slice(&sample.to_le_bytes());
         }
     } else {
+        let device_rate = format.sample_rate.max(1);
+        let src_frames =
+            ((available as u64 * SAMPLE_RATE as u64) / device_rate as u64) as usize + 8;
+        let needed = src_frames * CHANNELS as usize;
+        if stereo.len() < needed {
+            return Err(EngineError::backend("soundboard mix buffer is too small"));
+        }
+        source.fill_frames(&mut stereo[..needed]);
+        let mut resampled = vec![0.0f32; available as usize * CHANNELS as usize];
+        resampler.set_rates(SAMPLE_RATE, device_rate);
+        let written = resampler.process_stereo(&stereo[..needed], &mut resampled);
+        if written < resampled.len() {
+            resampled[written..].fill(0.0);
+        }
         let bytes_per_frame = format.channels as usize * (format.bits_per_sample as usize / 8);
         let bytes =
             unsafe { std::slice::from_raw_parts_mut(data, available as usize * bytes_per_frame) };
         write_frames_as_device(
-            &stereo[..needed],
+            &resampled,
             bytes,
             format.channels,
             format.bits_per_sample,

@@ -2,7 +2,7 @@
 //!
 //! Voices read pre-decoded 48 kHz stereo `f32` buffers. The render path never
 //! allocates, takes blocking locks, or touches disk. Milestone 4 can pull the
-//! mixed frames through [`VoiceMixer::render`] without rewriting this engine.
+//! mixed frames can be copied to a second monitor output without advancing voices twice.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -17,6 +17,7 @@ use tracing::{info, warn};
 use crate::error::{EngineError, EngineResult};
 use crate::format::{CHANNELS, SAMPLE_RATE};
 use crate::playback::MockPlaybackSink;
+use crate::spsc::SpscSampleRing;
 
 /// Maximum simultaneous soundboard voices.
 pub const MAX_VOICES: usize = 32;
@@ -28,6 +29,85 @@ const SOFT_CLIP_KNEE: f32 = 0.95;
 pub const MAX_SOUNDBOARD_VOLUME: f32 = 5.0;
 const COMMAND_CAPACITY: usize = 128;
 const ID_BYTES: usize = 64;
+const FANOUT_BLOCK_FRAMES: usize = 480;
+const FANOUT_RING_SAMPLES: usize = 48_000;
+
+/// Status of the optional second soundboard output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum SoundboardMonitorStatus {
+    #[default]
+    Off,
+    Playing,
+    SameDevice,
+    Missing,
+    Error,
+}
+
+impl SoundboardMonitorStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Playing => "playing",
+            Self::SameDevice => "sameDevice",
+            Self::Missing => "missing",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Copy a mixed block to the primary buffer and optionally to a monitor buffer.
+pub fn fanout_soundboard_block(
+    mixed: &[f32],
+    primary: &mut [f32],
+    monitor: Option<&mut [f32]>,
+    monitor_volume: f32,
+) {
+    let count = mixed.len().min(primary.len());
+    primary[..count].copy_from_slice(&mixed[..count]);
+    if count < primary.len() {
+        primary[count..].fill(0.0);
+    }
+    if let Some(monitor) = monitor {
+        let volume = clamp_soundboard_volume(monitor_volume);
+        let monitor_count = mixed.len().min(monitor.len());
+        for index in 0..monitor_count {
+            let sample = mixed[index] * volume;
+            monitor[index] = if sample.is_finite() { sample } else { 0.0 };
+        }
+        if monitor_count < monitor.len() {
+            monitor[monitor_count..].fill(0.0);
+        }
+    }
+}
+
+/// Pull 48 kHz stereo frames for a WASAPI render thread.
+pub trait SoundboardFrameSource: Send + Sync {
+    fn fill_frames(&self, dst: &mut [f32]);
+}
+
+impl SoundboardFrameSource for SharedMixer {
+    fn fill_frames(&self, dst: &mut [f32]) {
+        self.try_render_block(dst);
+    }
+}
+
+/// Reads already-mixed frames from a ring, padding underruns with silence.
+pub struct RingFrameSource {
+    ring: Arc<SpscSampleRing>,
+}
+
+impl RingFrameSource {
+    pub fn new(ring: Arc<SpscSampleRing>) -> Self {
+        Self { ring }
+    }
+}
+
+impl SoundboardFrameSource for RingFrameSource {
+    fn fill_frames(&self, dst: &mut [f32]) {
+        self.ring.pop_or_silence(dst);
+    }
+}
 
 /// How a newly triggered clip interacts with voices that are already playing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -568,10 +648,6 @@ impl SharedMixer {
         *self.snapshot.lock() = snapshot.clone();
         snapshot
     }
-
-    pub fn mixer_for_pull(&self) -> &Mutex<VoiceMixer> {
-        &self.mixer
-    }
 }
 
 enum SoundboardBackend {
@@ -579,6 +655,7 @@ enum SoundboardBackend {
     Windows,
     Mock {
         sink: Arc<MockPlaybackSink>,
+        monitor_sink: Arc<MockPlaybackSink>,
     },
 }
 
@@ -594,15 +671,22 @@ pub struct SoundboardEngine {
     shared: Arc<SharedMixer>,
     backend: SoundboardBackend,
     output_device_id: Mutex<Option<String>>,
+    monitor_enabled: AtomicBool,
+    monitor_device_id: Mutex<Option<String>>,
+    monitor_volume_bits: Arc<AtomicU32>,
+    monitor_status: Mutex<SoundboardMonitorStatus>,
+    monitor_message: Mutex<Option<String>>,
     active: Mutex<Option<ActiveStream>>,
+    monitor_stream: Mutex<Option<ActiveStream>>,
+    producer: Mutex<Option<ActiveStream>>,
+    primary_ring: Arc<SpscSampleRing>,
+    monitor_ring: Arc<SpscSampleRing>,
     watcher: Mutex<Option<JoinHandle<()>>>,
     watcher_stop: Arc<AtomicBool>,
     callback: Arc<Mutex<Option<PlaybackCallback>>>,
     last_error: Mutex<Option<String>>,
     started: AtomicBool,
     device_generation: AtomicU32,
-    /// When false, the mixer pulls frames and this engine must not open WASAPI.
-    direct_output: AtomicBool,
 }
 
 impl SoundboardEngine {
@@ -612,6 +696,7 @@ impl SoundboardEngine {
         #[cfg(not(windows))]
         let backend = SoundboardBackend::Mock {
             sink: Arc::new(MockPlaybackSink::new()),
+            monitor_sink: Arc::new(MockPlaybackSink::new()),
         };
         Ok(Self::with_backend(backend))
     }
@@ -619,6 +704,7 @@ impl SoundboardEngine {
     pub fn mock() -> Self {
         Self::with_backend(SoundboardBackend::Mock {
             sink: Arc::new(MockPlaybackSink::new()),
+            monitor_sink: Arc::new(MockPlaybackSink::new()),
         })
     }
 
@@ -627,40 +713,36 @@ impl SoundboardEngine {
             shared: Arc::new(SharedMixer::new()),
             backend,
             output_device_id: Mutex::new(None),
+            monitor_enabled: AtomicBool::new(false),
+            monitor_device_id: Mutex::new(None),
+            monitor_volume_bits: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+            monitor_status: Mutex::new(SoundboardMonitorStatus::Off),
+            monitor_message: Mutex::new(None),
             active: Mutex::new(None),
+            monitor_stream: Mutex::new(None),
+            producer: Mutex::new(None),
+            primary_ring: Arc::new(SpscSampleRing::new(FANOUT_RING_SAMPLES)),
+            monitor_ring: Arc::new(SpscSampleRing::new(FANOUT_RING_SAMPLES)),
             watcher: Mutex::new(None),
             watcher_stop: Arc::new(AtomicBool::new(false)),
             callback: Arc::new(Mutex::new(None)),
             last_error: Mutex::new(None),
             started: AtomicBool::new(false),
             device_generation: AtomicU32::new(0),
-            direct_output: AtomicBool::new(true),
         }
-    }
-
-    /// Disable local WASAPI playback so the mixer can pull frames without doubling.
-    pub fn set_direct_output_enabled(&self, enabled: bool) -> EngineResult<()> {
-        let previous = self.direct_output.swap(enabled, Ordering::AcqRel);
-        if previous == enabled {
-            return Ok(());
-        }
-        if enabled {
-            if self.started.load(Ordering::Acquire) {
-                self.start_stream()?;
-            }
-        } else {
-            self.stop_stream();
-        }
-        Ok(())
-    }
-
-    pub fn direct_output_enabled(&self) -> bool {
-        self.direct_output.load(Ordering::Acquire)
     }
 
     pub fn mock_sink(&self) -> Option<Arc<MockPlaybackSink>> {
         match &self.backend {
-            SoundboardBackend::Mock { sink } => Some(sink.clone()),
+            SoundboardBackend::Mock { sink, .. } => Some(sink.clone()),
+            #[cfg(windows)]
+            SoundboardBackend::Windows => None,
+        }
+    }
+
+    pub fn mock_monitor_sink(&self) -> Option<Arc<MockPlaybackSink>> {
+        match &self.backend {
+            SoundboardBackend::Mock { monitor_sink, .. } => Some(monitor_sink.clone()),
             #[cfg(windows)]
             SoundboardBackend::Windows => None,
         }
@@ -696,6 +778,88 @@ impl SoundboardEngine {
 
     pub fn output_device_id(&self) -> Option<String> {
         self.output_device_id.lock().clone()
+    }
+
+    pub fn set_monitor(
+        &self,
+        enabled: bool,
+        device_id: Option<String>,
+        volume: f32,
+    ) -> EngineResult<()> {
+        self.monitor_enabled.store(enabled, Ordering::Release);
+        *self.monitor_device_id.lock() = device_id;
+        self.monitor_volume_bits
+            .store(clamp_soundboard_volume(volume).to_bits(), Ordering::Release);
+        self.refresh_monitor_status();
+        if self.started.load(Ordering::Acquire) {
+            self.restart_stream()?;
+        }
+        Ok(())
+    }
+
+    pub fn monitor_status(&self) -> SoundboardMonitorStatus {
+        *self.monitor_status.lock()
+    }
+
+    pub fn monitor_status_message(&self) -> Option<String> {
+        self.monitor_message.lock().clone()
+    }
+
+    fn monitor_volume(&self) -> f32 {
+        f32::from_bits(self.monitor_volume_bits.load(Ordering::Acquire))
+    }
+
+    fn using_mock_backend(&self) -> bool {
+        matches!(self.backend, SoundboardBackend::Mock { .. })
+    }
+
+    fn refresh_monitor_status(&self) {
+        if !self.monitor_enabled.load(Ordering::Acquire) {
+            *self.monitor_status.lock() = SoundboardMonitorStatus::Off;
+            *self.monitor_message.lock() = None;
+            return;
+        }
+        if self.monitor_targets_same_device() {
+            *self.monitor_status.lock() = SoundboardMonitorStatus::SameDevice;
+            *self.monitor_message.lock() = Some(
+                "Monitor output matches the primary soundboard device, so the second stream stays off to avoid double playback.".into(),
+            );
+            return;
+        }
+        if !self.monitor_device_available() {
+            *self.monitor_status.lock() = SoundboardMonitorStatus::Missing;
+            *self.monitor_message.lock() = Some(
+                "The selected monitor device is unavailable. Primary soundboard playback continues.".into(),
+            );
+            return;
+        }
+        *self.monitor_status.lock() = SoundboardMonitorStatus::Playing;
+        *self.monitor_message.lock() = None;
+    }
+
+    fn monitor_targets_same_device(&self) -> bool {
+        resolved_render_id(
+            self.output_device_id.lock().clone(),
+            self.using_mock_backend(),
+        ) == resolved_render_id(
+            self.monitor_device_id.lock().clone(),
+            self.using_mock_backend(),
+        )
+    }
+
+    fn monitor_device_available(&self) -> bool {
+        let Some(device_id) = self.monitor_device_id.lock().clone() else {
+            return true;
+        };
+        render_devices(self.using_mock_backend())
+            .iter()
+            .any(|device| device.id == device_id)
+    }
+
+    fn monitor_should_play(&self) -> bool {
+        self.monitor_enabled.load(Ordering::Acquire)
+            && !self.monitor_targets_same_device()
+            && self.monitor_device_available()
     }
 
     pub fn play(&self, request: PlayVoiceRequest) -> EngineResult<SoundboardPlaybackSnapshot> {
@@ -779,15 +943,37 @@ impl SoundboardEngine {
 
     /// Advance the mock sink by `frames` without waiting on a real device.
     pub fn pump_mock(&self, frames: u64) -> EngineResult<SoundboardPlaybackSnapshot> {
+        self.pump_mock_outputs(frames)?;
+        Ok(self.snapshot())
+    }
+
+    /// Mix once and copy the block to the primary and optional monitor mock sinks.
+    pub fn pump_mock_outputs(&self, frames: u64) -> EngineResult<(Vec<f32>, Vec<f32>)> {
         let sink = self.mock_sink().ok_or_else(|| {
             EngineError::Message(
                 "pump_mock is only available on the mock soundboard backend".into(),
             )
         })?;
-        let mut buffer = vec![0.0f32; frames as usize * CHANNELS as usize];
-        self.shared.render_block(&mut buffer);
-        sink.push(&buffer);
-        Ok(self.snapshot())
+        let mut mixed = vec![0.0f32; frames as usize * CHANNELS as usize];
+        self.shared.render_block(&mut mixed);
+        let mut primary = vec![0.0f32; mixed.len()];
+        let mut monitor = vec![0.0f32; mixed.len()];
+        self.refresh_monitor_status();
+        if self.monitor_should_play() {
+            fanout_soundboard_block(
+                &mixed,
+                &mut primary,
+                Some(&mut monitor),
+                self.monitor_volume(),
+            );
+            if let Some(monitor_sink) = self.mock_monitor_sink() {
+                monitor_sink.push(&monitor);
+            }
+        } else {
+            fanout_soundboard_block(&mixed, &mut primary, None, self.monitor_volume());
+        }
+        sink.push(&primary);
+        Ok((primary, monitor))
     }
 
     pub fn snapshot(&self) -> SoundboardPlaybackSnapshot {
@@ -799,13 +985,13 @@ impl SoundboardEngine {
     }
 
     pub fn recover_output(&self) -> EngineResult<()> {
-        if !self.direct_output.load(Ordering::Acquire) {
-            return Ok(());
-        }
         if !self.started.load(Ordering::Acquire) {
             return Ok(());
         }
-        if self.active.lock().is_some() {
+        self.refresh_monitor_status();
+        if self.active.lock().is_some()
+            && (!self.monitor_should_play() || self.monitor_stream.lock().is_some())
+        {
             return Ok(());
         }
         self.start_stream()
@@ -823,11 +1009,6 @@ impl SoundboardEngine {
     }
 
     fn ensure_stream(&self) -> EngineResult<()> {
-        if !self.direct_output.load(Ordering::Acquire) {
-            self.started.store(true, Ordering::Release);
-            self.ensure_watcher();
-            return Ok(());
-        }
         if self.active.lock().is_some() {
             return Ok(());
         }
@@ -840,25 +1021,63 @@ impl SoundboardEngine {
     }
 
     fn start_stream(&self) -> EngineResult<()> {
-        if !self.direct_output.load(Ordering::Acquire) {
-            self.started.store(true, Ordering::Release);
-            return Ok(());
-        }
         self.stop_stream();
+        self.primary_ring.clear();
+        self.monitor_ring.clear();
+        self.refresh_monitor_status();
         let stop = Arc::new(AtomicBool::new(false));
-        let shared = self.shared.clone();
-        let device_id = self.output_device_id.lock().clone();
-        let join = match &self.backend {
+        match &self.backend {
             #[cfg(windows)]
             SoundboardBackend::Windows => {
-                crate::windows_backend::spawn_soundboard_playback(shared, device_id, stop.clone())?
+                *self.producer.lock() = Some(spawn_fanout_producer(
+                    self.shared.clone(),
+                    self.primary_ring.clone(),
+                    self.monitor_ring.clone(),
+                    self.monitor_volume_bits.clone(),
+                    stop.clone(),
+                    Arc::new(AtomicBool::new(self.monitor_should_play())),
+                )?);
+                let primary = Arc::new(RingFrameSource::new(self.primary_ring.clone()));
+                let device_id = self.output_device_id.lock().clone();
+                let join = crate::windows_backend::spawn_soundboard_playback(
+                    primary,
+                    device_id,
+                    stop.clone(),
+                )?;
+                *self.active.lock() = Some(ActiveStream {
+                    stop: stop.clone(),
+                    join: Some(join),
+                });
+                if self.monitor_should_play() {
+                    let monitor_stop = Arc::new(AtomicBool::new(false));
+                    let monitor = Arc::new(RingFrameSource::new(self.monitor_ring.clone()));
+                    let monitor_device = self.monitor_device_id.lock().clone();
+                    match crate::windows_backend::spawn_soundboard_playback(
+                        monitor,
+                        monitor_device,
+                        monitor_stop.clone(),
+                    ) {
+                        Ok(join) => {
+                            *self.monitor_stream.lock() = Some(ActiveStream {
+                                stop: monitor_stop,
+                                join: Some(join),
+                            });
+                        }
+                        Err(err) => {
+                            warn!(error = %err, "soundboard monitor output failed to start");
+                            *self.monitor_status.lock() = SoundboardMonitorStatus::Error;
+                            *self.monitor_message.lock() = Some(err.to_string());
+                        }
+                    }
+                }
             }
-            SoundboardBackend::Mock { .. } => spawn_mock_idle(stop.clone()),
-        };
-        *self.active.lock() = Some(ActiveStream {
-            stop,
-            join: Some(join),
-        });
+            SoundboardBackend::Mock { .. } => {
+                *self.active.lock() = Some(ActiveStream {
+                    stop: stop.clone(),
+                    join: Some(spawn_mock_idle(stop)),
+                });
+            }
+        }
         self.started.store(true, Ordering::Release);
         self.device_generation.fetch_add(1, Ordering::Release);
         self.ensure_watcher();
@@ -867,6 +1086,18 @@ impl SoundboardEngine {
     }
 
     fn stop_stream(&self) {
+        if let Some(mut producer) = self.producer.lock().take() {
+            producer.stop.store(true, Ordering::Release);
+            if let Some(join) = producer.join.take() {
+                let _ = join.join();
+            }
+        }
+        if let Some(mut monitor) = self.monitor_stream.lock().take() {
+            monitor.stop.store(true, Ordering::Release);
+            if let Some(join) = monitor.join.take() {
+                let _ = join.join();
+            }
+        }
         if let Some(mut active) = self.active.lock().take() {
             active.stop.store(true, Ordering::Release);
             if let Some(join) = active.join.take() {
@@ -908,6 +1139,73 @@ impl Drop for SoundboardEngine {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn render_devices(mock: bool) -> Vec<crate::types::CaptureDevice> {
+    if mock {
+        crate::mock::MockAudioEngine::new().list_devices(crate::types::DeviceFlow::Render)
+    } else {
+        crate::list_devices(crate::types::DeviceFlow::Render).unwrap_or_default()
+    }
+}
+
+fn resolved_render_id(device_id: Option<String>, mock: bool) -> Option<String> {
+    if let Some(id) = device_id.filter(|value| !value.is_empty()) {
+        return Some(id);
+    }
+    render_devices(mock)
+        .into_iter()
+        .find(|device| device.is_default)
+        .map(|device| device.id)
+}
+
+fn spawn_fanout_producer(
+    mixer: Arc<SharedMixer>,
+    primary: Arc<SpscSampleRing>,
+    monitor: Arc<SpscSampleRing>,
+    monitor_volume_bits: Arc<AtomicU32>,
+    stop: Arc<AtomicBool>,
+    monitor_active: Arc<AtomicBool>,
+) -> EngineResult<ActiveStream> {
+    let thread_stop = stop.clone();
+    let join = thread::Builder::new()
+        .name("soundboard-fanout".into())
+        .spawn(move || {
+            let mut mixed = vec![0.0f32; FANOUT_BLOCK_FRAMES * CHANNELS as usize];
+            let mut primary_block = vec![0.0f32; mixed.len()];
+            let mut monitor_block = vec![0.0f32; mixed.len()];
+            while !thread_stop.load(Ordering::Acquire) {
+                if primary.free() < mixed.len() {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                mixer.try_render_block(&mut mixed);
+                let play_monitor = monitor_active.load(Ordering::Acquire);
+                if play_monitor {
+                    let volume = f32::from_bits(monitor_volume_bits.load(Ordering::Acquire));
+                    fanout_soundboard_block(
+                        &mixed,
+                        &mut primary_block,
+                        Some(&mut monitor_block),
+                        volume,
+                    );
+                    let _ = primary.push(&primary_block);
+                    if monitor.free() >= monitor_block.len() {
+                        let _ = monitor.push(&monitor_block);
+                    }
+                } else {
+                    fanout_soundboard_block(&mixed, &mut primary_block, None, 1.0);
+                    let _ = primary.push(&primary_block);
+                }
+            }
+        })
+        .map_err(|err| {
+            EngineError::backend(format!("failed to start soundboard fan-out: {err}"))
+        })?;
+    Ok(ActiveStream {
+        stop,
+        join: Some(join),
+    })
 }
 
 fn spawn_mock_idle(stop: Arc<AtomicBool>) -> JoinHandle<()> {
@@ -965,11 +1263,6 @@ pub fn soft_clip(sample: f32) -> f32 {
 
 fn frames_to_seconds(frames: u64) -> f32 {
     frames as f32 / SAMPLE_RATE as f32
-}
-
-/// Mix a rendered stereo block. Exposed so Milestone 4 can reuse the same pull path.
-pub fn render_soundboard_frames(shared: &SharedMixer, dst: &mut [f32]) {
-    let _ = shared.try_render_frames(dst);
 }
 
 #[cfg(test)]
@@ -1235,5 +1528,90 @@ mod tests {
         assert!(mixed.iter().all(|sample| sample.abs() <= 1.0));
         assert!(soft_clip(f32::NAN) == 0.0);
         assert!(soft_clip(f32::INFINITY).is_finite());
+    }
+
+    #[test]
+    fn fanout_copies_primary_and_scales_monitor() {
+        let mixed = [0.4f32, -0.4, 0.2, -0.2];
+        let mut primary = [0.0f32; 4];
+        let mut monitor = [0.0f32; 4];
+        fanout_soundboard_block(&mixed, &mut primary, Some(&mut monitor), 0.5);
+        assert_eq!(primary, mixed);
+        assert!((monitor[0] - 0.2).abs() < f32::EPSILON);
+        assert!((monitor[1] + 0.2).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn monitor_output_follows_stop_overlap_and_volume() {
+        let engine = SoundboardEngine::mock();
+        engine
+            .set_monitor(true, Some("mock-headset".into()), 2.0)
+            .unwrap();
+        engine
+            .play(request(
+                "a",
+                "clip-a",
+                tone(4_000, 0.2),
+                OverlapMode::AllowOverlap,
+            ))
+            .unwrap();
+        let _ = engine.pump_mock_outputs(GAIN_RAMP_FRAMES as u64).unwrap();
+        let (primary, monitor) = engine.pump_mock_outputs(16).unwrap();
+        assert!(primary.iter().any(|sample| sample.abs() > 0.05));
+        assert!(monitor
+            .iter()
+            .zip(primary.iter())
+            .all(|(heard, played)| (heard - played * 2.0).abs() < 0.05));
+
+        engine.stop_button("a").unwrap();
+        let _ = engine
+            .pump_mock_outputs(GAIN_RAMP_FRAMES as u64 + 8)
+            .unwrap();
+        let (primary, monitor) = engine.pump_mock_outputs(16).unwrap();
+        assert!(primary.iter().all(|sample| sample.abs() < 0.001));
+        assert!(monitor.iter().all(|sample| sample.abs() < 0.001));
+        engine.shutdown();
+    }
+
+    #[test]
+    fn matching_monitor_device_does_not_double_play() {
+        let engine = SoundboardEngine::mock();
+        engine.set_output_device(None).unwrap();
+        engine.set_monitor(true, None, 1.0).unwrap();
+        assert_eq!(engine.monitor_status(), SoundboardMonitorStatus::SameDevice);
+        engine
+            .play(request(
+                "a",
+                "clip-a",
+                tone(2_000, 0.3),
+                OverlapMode::AllowOverlap,
+            ))
+            .unwrap();
+        let (_primary, monitor) = engine.pump_mock_outputs(32).unwrap();
+        assert!(monitor.iter().all(|sample| *sample == 0.0));
+        engine.shutdown();
+    }
+
+    #[test]
+    fn missing_monitor_device_keeps_primary_playing() {
+        let engine = SoundboardEngine::mock();
+        engine
+            .set_monitor(true, Some("missing-device".into()), 1.0)
+            .unwrap();
+        assert_eq!(engine.monitor_status(), SoundboardMonitorStatus::Missing);
+        engine
+            .play(request(
+                "a",
+                "clip-a",
+                tone(2_000, 0.3),
+                OverlapMode::AllowOverlap,
+            ))
+            .unwrap();
+        let (primary, monitor) = engine
+            .pump_mock_outputs(GAIN_RAMP_FRAMES as u64 + 16)
+            .unwrap();
+        assert!(primary.iter().any(|sample| sample.abs() > 0.05));
+        assert!(monitor.iter().all(|sample| *sample == 0.0));
+        engine.shutdown();
     }
 }

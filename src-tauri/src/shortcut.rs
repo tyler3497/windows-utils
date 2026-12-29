@@ -21,6 +21,7 @@ pub enum ShortcutAction {
     AudioSwitcherToggle,
     AudioStudioSaveReplay,
     SoundboardStopAll,
+    SoundboardMonitorToggle,
     SoundboardButton { button_id: String },
 }
 
@@ -30,6 +31,7 @@ impl ShortcutAction {
             Self::AudioSwitcherToggle => "Audio Switcher toggle".into(),
             Self::AudioStudioSaveReplay => "Audio Studio Save Replay".into(),
             Self::SoundboardStopAll => "Soundboard Stop All".into(),
+            Self::SoundboardMonitorToggle => "Soundboard monitor on/off".into(),
             Self::SoundboardButton { button_id } => format!("Soundboard button {button_id}"),
         }
     }
@@ -37,7 +39,7 @@ impl ShortcutAction {
     fn is_soundboard(&self) -> bool {
         matches!(
             self,
-            Self::SoundboardStopAll | Self::SoundboardButton { .. }
+            Self::SoundboardStopAll | Self::SoundboardMonitorToggle | Self::SoundboardButton { .. }
         )
     }
 }
@@ -208,6 +210,18 @@ pub fn apply_soundboard_hotkeys(app: &AppHandle) {
     } else {
         state.audio_studio.set_stop_all_hotkey_error(None);
     }
+    if let Some(hotkey) = settings
+        .monitor_hotkey
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        match register_action(app, ShortcutAction::SoundboardMonitorToggle, hotkey) {
+            Ok(()) => state.audio_studio.set_monitor_hotkey_error(None),
+            Err(message) => state.audio_studio.set_monitor_hotkey_error(Some(message)),
+        }
+    } else {
+        state.audio_studio.set_monitor_hotkey_error(None);
+    }
 
     let buttons = match state.audio_studio.library().list_soundboard_buttons(None) {
         Ok(buttons) => buttons,
@@ -344,6 +358,9 @@ fn set_action_status(
         ShortcutAction::SoundboardStopAll => {
             state.audio_studio.set_stop_all_hotkey_error(error);
         }
+        ShortcutAction::SoundboardMonitorToggle => {
+            state.audio_studio.set_monitor_hotkey_error(error);
+        }
         ShortcutAction::SoundboardButton { button_id } => {
             state.audio_studio.set_button_hotkey_error(button_id, error);
         }
@@ -375,6 +392,9 @@ pub fn handle_shortcut(app: &AppHandle, shortcut: &Shortcut, state: ShortcutStat
         Some(ShortcutAction::AudioSwitcherToggle) => handle_audio_switcher(app, &app_state),
         Some(ShortcutAction::AudioStudioSaveReplay) => handle_audio_studio_save(app, &app_state),
         Some(ShortcutAction::SoundboardStopAll) => handle_soundboard_stop_all(app, &app_state),
+        Some(ShortcutAction::SoundboardMonitorToggle) => {
+            handle_soundboard_monitor_toggle(app, &app_state)
+        }
         Some(ShortcutAction::SoundboardButton { button_id }) => {
             handle_soundboard_button(app, &app_state, &button_id)
         }
@@ -425,6 +445,18 @@ fn handle_audio_studio_save(app: &AppHandle, app_state: &AppState) {
                 let _ = app.emit("audio-studio://changed", snapshot);
             }
             show_main_window(app);
+        }
+    }
+}
+
+fn handle_soundboard_monitor_toggle(app: &AppHandle, app_state: &AppState) {
+    match app_state.audio_studio.toggle_soundboard_monitor() {
+        Ok(state) => {
+            let _ = app.emit("audio-studio://soundboard", state);
+            crate::tray::refresh_tray(app);
+        }
+        Err(err) => {
+            warn!(error = %err, "soundboard monitor hotkey failed");
         }
     }
 }

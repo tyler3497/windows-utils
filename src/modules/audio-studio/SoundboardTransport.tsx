@@ -1,6 +1,32 @@
 import { Pause, Play, Repeat, RotateCcw, Square } from "lucide-react";
 import { IconButton } from "../../components/IconButton";
-import type { SoundboardVoiceSnapshot } from "../../types";
+import type { SoundboardButton, SoundboardVoiceSnapshot } from "../../types";
+
+export function hasCustomSoundboardName(button: Pick<SoundboardButton, "name" | "clipName">): boolean {
+  const clipName = button.clipName?.trim() ?? "";
+  const name = button.name.trim();
+  return name.length > 0 && name !== clipName;
+}
+
+export function soundboardButtonSubtitle(
+  button: Pick<SoundboardButton, "name" | "clipName" | "missing" | "hotkey" | "volume">,
+  options?: { includeHotkeyAndVolume?: boolean },
+): string {
+  if (button.missing) {
+    return "Missing clip";
+  }
+  const parts: string[] = [];
+  if (!hasCustomSoundboardName(button)) {
+    parts.push(button.clipName ?? "Linked clip");
+  }
+  if (options?.includeHotkeyAndVolume) {
+    if (button.hotkey) {
+      parts.push(button.hotkey);
+    }
+    parts.push(`${Math.round(button.volume * 100)}%`);
+  }
+  return parts.join(" · ");
+}
 
 interface SoundboardTransportProps {
   voices: SoundboardVoiceSnapshot[];

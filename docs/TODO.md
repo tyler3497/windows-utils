@@ -72,6 +72,7 @@ Phased checklist for the Personal Windows Utility Hub.
 - [x] Audio Studio Milestone 5: virtual microphone via virtual audio cable
 - [x] Audio Studio Milestone 6: clip speed/pitch/volume tools, compact soundboard, tray, settings, hardening, and 0.2.0 release
 - [x] Audio Studio 0.2.1: compact window deadlock fix, editor transport, gain/volume/buffer range, and UI polish
+- [x] Audio Studio 0.2.2: remove mixer and virtual microphone, add soundboard monitor output, fix repeated trims, and add zoom-to-fit
 - [ ] Additional modules using the same registration path (see [ADDING_A_MODULE.md](ADDING_A_MODULE.md))
 - [ ] Optional later: crash diagnostics UI and log export
 
@@ -100,6 +101,10 @@ These checks need a real Windows desktop with audio hardware. They are not cover
 - [ ] Exit from the tray and confirm the process ends without leaving a stuck shortcut or tray icon
 - [ ] Open the compact soundboard from the Soundboard tab and the tray, confirm it renders, stays always-on-top, closes independently, and reopens with the remembered size and position
 - [ ] Confirm the main window stays interactive while the compact soundboard is open
+- [ ] Play a soundboard clip to speakers and enable monitor output on headphones; confirm both hear the clip, monitor volume is independent, and matching devices do not double-play
+- [ ] Unplug the monitor device and confirm primary playback continues, status updates, and the monitor reconnects when the device returns
+- [ ] Trim a clip twice, trim after a cut, and trim with speed not equal to 1; confirm the waveform matches the heard audio and Reset edits restores the original
+- [ ] Zoom into a clip, then use Zoom to fit or `0` and confirm the whole clip is visible again
 
 ## `v0.1.0` release checklist
 
